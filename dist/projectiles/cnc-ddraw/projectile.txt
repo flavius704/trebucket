@@ -1,0 +1,17 @@
+# cnc-ddraw as a shared library: a DirectDraw wrapper that runs old
+# DirectDraw games windowed or scaled, over OpenGL, Direct3D 9 or GDI.
+# A game takes it with the layer {"lib": "cnc-ddraw"}; a ddraw.ini in a later
+# layer replaces the default one.
+projectile(1, "cnc-ddraw", "7.1.0.0");
+
+Zip = fget("FunkyFr3sh/cnc-ddraw@v7.1.0.0 cnc-ddraw.zip", "github_release");
+if (!verify(Zip, "sha256:0b13ab89a64c9918189b1dadd449ef6ed3cb3b7b19cabd96d8adbd95505bb908")) {
+    stop("cnc-ddraw was not installed.");
+}
+unpack(Zip, "cnc-ddraw/");
+# The settings program edits ddraw.ini in place: a game's own ini belongs in
+# its own layer instead.
+frem("cnc-ddraw/cnc-ddraw config.exe");
+Manifest = fint("lib.json");
+fmov(Manifest, "cnc-ddraw/lib.json");
+flib("cnc-ddraw/", "cnc-ddraw");

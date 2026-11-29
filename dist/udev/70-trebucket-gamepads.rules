@@ -1,0 +1,26 @@
+# Lets the person at the seat open Sony pads' hidraw nodes, so SDL's HIDAPI
+# driver (trebucket kiosk) gets the full pad: PS button, lightbar, rumble;
+# and /dev/uinput, where a game's gamepad mapping (trebucket __padmap) makes
+# its virtual keyboard and mouse. (uinput lets that user's programs type
+# into the session, as Steam's rules for it do.)
+# Install with dist/udev/install-gamepad-rules.sh.
+#
+# Matches the HID device name (BUS:VENDOR:PRODUCT.N), which is the same over
+# USB and Bluetooth; over Bluetooth ATTRS{idVendor} would be the adapter's.
+# TAG+="uaccess" must come before 73-seat-late.rules, hence the 70- prefix.
+
+ACTION=="remove", GOTO="trebucket_gamepads_end"
+
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"
+
+SUBSYSTEM!="hidraw", GOTO="trebucket_gamepads_end"
+
+# DualShock 4 (v1, v2) and its USB wireless adapter
+KERNELS=="*:054C:05C4.*", TAG+="uaccess"
+KERNELS=="*:054C:09CC.*", TAG+="uaccess"
+KERNELS=="*:054C:0BA0.*", TAG+="uaccess"
+# DualSense and DualSense Edge
+KERNELS=="*:054C:0CE6.*", TAG+="uaccess"
+KERNELS=="*:054C:0DF2.*", TAG+="uaccess"
+
+LABEL="trebucket_gamepads_end"

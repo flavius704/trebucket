@@ -1,0 +1,12 @@
+# The user whose config folder and library are served (required, unless
+# the service is named trebucket-serve.<user>).
+#TREBUCKET_USER="games"
+
+# Extra arguments for `trebucket serve`. --no-sessions: games are not run
+# on this machine, it only serves the library. Without it, a launch over
+# the network starts the game here (needs a display for most games).
+# HTTP itself is set with `trebucket serve set http on` (as that user) or
+# here with --listen HOST:PORT.
+#TREBUCKET_ARGS="--no-sessions --listen 0.0.0.0:7480"
+
+#TREBUCKET_BINARY="/usr/bin/trebucket"

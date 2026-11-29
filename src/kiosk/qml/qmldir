@@ -1,0 +1,18 @@
+singleton Theme 1.0 Theme.qml
+Tile 1.0 Tile.qml
+Details 1.0 Details.qml
+DialogKeys 1.0 DialogKeys.qml
+Glyph 1.0 Glyph.qml
+KeyHint 1.0 KeyHint.qml
+SideMenu 1.0 SideMenu.qml
+Settings 1.0 Settings.qml
+Keyboard 1.0 Keyboard.qml
+Viewer 1.0 Viewer.qml
+Choice 1.0 Choice.qml
+Terminal 1.0 Terminal.qml
+FilePicker 1.0 FilePicker.qml
+WhoPlays 1.0 WhoPlays.qml
+RowList 1.0 RowList.qml
+Bluetooth 1.0 Bluetooth.qml
+Network 1.0 Network.qml
+VolumeBar 1.0 VolumeBar.qml

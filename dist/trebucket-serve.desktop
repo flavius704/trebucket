@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=trebucket serve
+Comment=trebucket in the background: launches from the CLI, HTTP and MCP, the local copy
+Exec=trebucket serve
+Icon=trebucket
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-KDE-autostart-after=panel

@@ -1,0 +1,40 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: EUPL-1.2
+# trebucket serve as a system service, for a machine without a desktop (a
+# NAS): it runs as TREBUCKET_USER with that user's config and library.
+# Settings in /etc/conf.d/trebucket-serve. Copy or symlink this script to
+# trebucket-serve.<user> to run one for several users.
+
+: "${TREBUCKET_USER:=${RC_SVCNAME#trebucket-serve.}}"
+[ "${TREBUCKET_USER}" = "${RC_SVCNAME}" ] && TREBUCKET_USER=
+: "${TREBUCKET_ARGS:=--no-sessions}"
+
+description="trebucket library server (HTTP API and MCP)"
+command="${TREBUCKET_BINARY:-/usr/bin/trebucket}"
+command_args="serve --quiet ${TREBUCKET_ARGS}"
+command_background=yes
+command_user="${TREBUCKET_USER}"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/${RC_SVCNAME}.log"
+error_log="/var/log/${RC_SVCNAME}.log"
+retry="TERM/30/KILL/5"
+
+depend() {
+	need net
+	after localmount netmount autofs
+}
+
+start_pre() {
+	if [ -z "${TREBUCKET_USER}" ]; then
+		eerror "Set TREBUCKET_USER in /etc/conf.d/${RC_SVCNAME}"
+		return 1
+	fi
+	local home
+	home=$(getent passwd "${TREBUCKET_USER}" | cut -d: -f6)
+	if [ -z "${home}" ]; then
+		eerror "No such user: ${TREBUCKET_USER}"
+		return 1
+	fi
+	export HOME="${home}" USER="${TREBUCKET_USER}" LOGNAME="${TREBUCKET_USER}"
+	checkpath -f -o "${TREBUCKET_USER}" -m 0640 "${output_log}"
+}

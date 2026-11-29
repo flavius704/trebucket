@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: EUPL-1.2
+# trebucket serve as a systemd user service:
+#   install to ~/.config/systemd/user/ (or /usr/lib/systemd/user/), then
+#   systemctl --user enable --now trebucket-serve
+# On a machine without a desktop, also `loginctl enable-linger USER` so it
+# runs without a login. Use the XDG autostart file instead in a desktop
+# session where games are launched (the session's DISPLAY is needed).
+[Unit]
+Description=trebucket library server (HTTP API and MCP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/trebucket serve --quiet
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

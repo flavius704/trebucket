@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: EUPL-1.2 */
+/* What "status cdaudio type track N" answers in a string (see trbcda.c). */
+#include <windows.h>
+#include <mmsystem.h>
+
+STRINGTABLE
+BEGIN
+    MCI_CDA_TRACK_AUDIO, "audio"
+    MCI_CDA_TRACK_OTHER, "other"
+END

@@ -1,0 +1,9 @@
+{
+    "version": "7.1.0.0",
+    "description": "DirectDraw wrapper: windowed and scaled DirectDraw games over OpenGL, Direct3D 9 or GDI",
+    "licence": "MIT",
+    "url": "https://github.com/FunkyFr3sh/cnc-ddraw",
+    "wine": {
+        "dllOverrides": ["ddraw=n,b"]
+    }
+}
