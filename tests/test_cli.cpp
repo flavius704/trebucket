@@ -2935,6 +2935,24 @@ private Q_SLOTS:
         QVERIFY(!res.obj().value(QLatin1String("games")).toArray().isEmpty());
         QCOMPARE(http("GET", "/api/v1/games/srv", {bearer(haKey)}).status, 200);
         QCOMPARE(http("GET", "/api/v1/games/srv/cover", {bearer(haKey)}).status, 200);
+        // This machine's own remote games: Home Assistant sees them and their
+        // covers; another trebucket does not.
+        QVERIFY(writeFile(game("mir/Cover/a.png"), png));
+        QVERIFY(writeFile(game("mir/.trebucket-remote/mirror.json"), "{}"));
+        QVERIFY(writeFile(game("mir/trebucket.json"), R"({"schema":1,"id":"mir","title":"Mirrored",
+            "versions":[{"id":"main","runner":"native","executable":"./go.sh"}]})"));
+        const QString remoteConf = m_tmp.filePath(QStringLiteral("XDG_CONFIG_HOME/trebucket/remote.json"));
+        QVERIFY(!QFileInfo::exists(remoteConf));
+        QVERIFY(writeFile(remoteConf, QJsonDocument(QJsonObject{{QStringLiteral("games"), QJsonArray{QJsonObject{
+            {QStringLiteral("id"), QStringLiteral("mir")}, {QStringLiteral("folder"), game("mir")}}}}}).toJson()));
+        res = http("GET", "/api/v1/library", {bearer(haKey)});
+        QVERIFY(res.body.contains("\"mirror\":true"));
+        res = http("GET", "/api/v1/games/mir/cover", {bearer(haKey)});
+        QCOMPARE(res.status, 200);
+        QCOMPARE(res.body, png);
+        QCOMPARE(http("GET", "/api/v1/games/mir/cover", {bearer(key)}).status, 404);
+        QCOMPARE(http("GET", "/api/v1/games/srv/cover", {bearer(key)}).status, 200);
+        QVERIFY(QFile::remove(remoteConf));
         QCOMPARE(http("POST", "/api/v1/games/srv/launch", {bearer(haKey)}).status, 403);
         QCOMPARE(http("POST", "/mcp", {bearer(haKey)}, "{}").status, 403);
         QCOMPARE(http("GET", "/api/v1/games/srv/files", {bearer(haKey)}).status, 403);

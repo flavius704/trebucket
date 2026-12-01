@@ -715,7 +715,8 @@ void ServeDaemon::handle(const HttpRequest &req, const std::function<void(const 
         }
         QString err;
         bool libraryBroken = false;
-        const std::optional<Game> g = findGame(id, &err, &libraryBroken);
+        // Home Assistant sees this machine's remote games too, and their covers.
+        const std::optional<Game> g = findGame(id, &err, &libraryBroken, who.ha && what == QLatin1String("cover"));
         if (libraryBroken) {
             respond(HttpResponse::error(500, QStringLiteral("library_error"), err));
             return;

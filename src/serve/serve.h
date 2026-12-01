@@ -80,7 +80,8 @@ private:
     void runCli(const QStringList &args, const std::function<void(int, const QByteArray &, const QByteArray &)> &done);
     // Library::resolve opens every game; a client fetching a game's files
     // asks for one thousands of times. `*broken`: the library cannot be read.
-    std::optional<Game> findGame(const QString &id, QString *err, bool *broken);
+    // mirrors: this machine's own remote games too (for Home Assistant only).
+    std::optional<Game> findGame(const QString &id, QString *err, bool *broken, bool mirrors = false);
     // serveremote.cpp: the remote client's routes (false: not one of them).
     bool handleRemote(const HttpRequest &req, const Principal &who, const QString &rest,
                       const std::function<void(const HttpResponse &)> &respond);

@@ -130,7 +130,7 @@ qint64 ServeDaemon::bodyLimit(const HttpRequest &req)
     return 1 << 20;
 }
 
-std::optional<Game> ServeDaemon::findGame(const QString &id, QString *err, bool *broken)
+std::optional<Game> ServeDaemon::findGame(const QString &id, QString *err, bool *broken, bool mirrors)
 {
     *broken = false;
     const QDateTime t = QFileInfo(Library::path()).lastModified();
@@ -151,8 +151,23 @@ std::optional<Game> ServeDaemon::findGame(const QString &id, QString *err, bool 
         return std::nullopt;
     }
     std::optional<Game> g = lib.resolve(id, err);
-    if (g)
+    if (g) {
         m_gameFolders.insert(id, g->folder);
+        return g;
+    }
+    if (!mirrors)
+        return g;
+    // Not cached: the cache is shared with requests that must not see them.
+    Library all;
+    if (!all.load(err)) {
+        *broken = true;
+        return std::nullopt;
+    }
+    g = all.resolve(id, err);
+    if (g && !isRemoteMirror(g->folder)) {
+        g.reset();
+        *err = QStringLiteral("no such game");
+    }
     return g;
 }
 

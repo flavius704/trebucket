@@ -12,6 +12,7 @@ from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PORT, STATE_OFF, S
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
@@ -44,8 +45,27 @@ FRONT = {
 
 LIBRARY = {
     "games": [
-        {"id": "mm7", "title": "Might and Magic VII", "folder": "/g/mm7", "missing": False},
-        {"id": "zulu", "title": "Zulu", "folder": "/g/zulu", "missing": False, "mirror": True},
+        {
+            "id": "mm7",
+            "title": "Might and Magic VII",
+            "folder": "/g/mm7",
+            "missing": False,
+            "genre": "RPG",
+            "platform": "Windows / Linux",
+            "favourite": True,
+            "lastPlayed": "2026-11-29T19:38:19+02:00",
+        },
+        {
+            "id": "zulu",
+            "title": "Zulu",
+            "folder": "/g/zulu",
+            "missing": False,
+            "mirror": True,
+            "genre": "Action, RPG",
+            "platform": "PlayStation 2",
+            "lastPlayed": "2026-11-30T10:00:00+02:00",
+        },
+        {"id": "alpha", "title": "alpha", "folder": "/g/alpha", "missing": False},
         {"id": "gone", "title": "Gone", "folder": "/g/gone", "missing": True},
     ]
 }
@@ -138,7 +158,7 @@ async def test_entities(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
     player = hass.states.get("media_player.trebucket_box")
     assert player.state == "idle"
     # The missing game is left out; the mirror is in.
-    assert player.attributes["source_list"] == ["Might and Magic VII", "Zulu"]
+    assert player.attributes["source_list"] == ["alpha", "Might and Magic VII", "Zulu"]
     assert player.attributes["volume_level"] == 0.4
     assert hass.states.get("binary_sensor.trebucket_box_front_end").state == "on"
     assert hass.states.get("select.trebucket_box_profile").state == "Sam"
@@ -283,3 +303,64 @@ async def test_zeroconf(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
         DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=info
     )
     assert result["type"] is FlowResultType.ABORT
+
+
+async def test_browse(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, hass_ws_client, no_events) -> None:
+    serve(aioclient_mock)
+    await setup(hass)
+    client = await hass_ws_client(hass)
+    player = "media_player.trebucket_box"
+
+    async def browse(content_id: str | None = None) -> dict:
+        msg = {"type": "media_player/browse_media", "entity_id": player}
+        if content_id is not None:
+            msg |= {"media_content_type": "directory", "media_content_id": content_id}
+        await client.send_json_auto_id(msg)
+        answer = await client.receive_json()
+        assert answer["success"], answer
+        return answer["result"]
+
+    root = await browse()
+    assert root["children_media_class"] == "directory"
+    assert [c["title"] for c in root["children"]] == [
+        "Recently played (2)",
+        "Favourites (1)",
+        "All games (3)",
+        "Genres (2)",
+        "Platforms (2)",
+    ]
+    # A folder shows its first game's cover.
+    assert "/browse_media/game/zulu" in root["children"][0]["thumbnail"]
+
+    recent = await browse("recent")
+    assert recent["children_media_class"] == "game"
+    assert [c["media_content_id"] for c in recent["children"]] == ["zulu", "mm7"]
+    assert all(c["can_play"] and "/browse_media/game/" in c["thumbnail"] for c in recent["children"])
+    assert [c["title"] for c in (await browse("all"))["children"]] == ["alpha", "Might and Magic VII", "Zulu"]
+
+    genres = await browse("genre")
+    assert [c["title"] for c in genres["children"]] == ["Action (1)", "RPG (2)"]
+    assert [c["media_content_id"] for c in (await browse("genre/RPG"))["children"]] == ["mm7", "zulu"]
+    platforms = await browse("platform")
+    assert [c["media_content_id"] for c in platforms["children"]] == ["platform/Linux", "platform/PlayStation 2", "platform/Windows"]
+
+    await client.send_json_auto_id(
+        {"type": "media_player/browse_media", "entity_id": player, "media_content_type": "directory", "media_content_id": "nope"}
+    )
+    assert not (await client.receive_json())["success"]
+
+    # Playing one launches it.
+    await hass.services.async_call(
+        "media_player", "play_media", {"entity_id": player, "media_content_type": "game", "media_content_id": "zulu"}, blocking=True
+    )
+    assert posted(aioclient_mock, "launch")[-1] == {"game": "zulu"}
+
+
+async def test_brand(hass: HomeAssistant, hass_client) -> None:
+    """Home Assistant shows the integration's own icon and logo."""
+    assert await async_setup_component(hass, "brands", {})
+    client = await hass_client()
+    for image in ("icon.png", "icon@2x.png", "logo.png", "dark_logo.png", "dark_icon.png"):
+        resp = await client.get(f"/api/brands/integration/{DOMAIN}/{image}")
+        assert resp.status == 200, image
+        assert (await resp.read()).startswith(b"\x89PNG"), image

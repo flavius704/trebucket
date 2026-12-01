@@ -913,6 +913,10 @@ power off, stop the game, next disc) and binary sensors (a front end open,
 playing). A game's end fires the `trebucket_game_ended` event, with the
 session report; a disc change fires `trebucket_disc`.
 
+**Browse media** on the media player (or the Media panel) shows the
+library as covers, in folders: recently played, favourites, all games, and
+by genre and platform. Picking a game launches it.
+
 Under it is the control API, open to the Home Assistant key, the serve key
 and admin profiles:
 

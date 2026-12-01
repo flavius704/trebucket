@@ -3,15 +3,16 @@ sources (select one to launch it), stop, pause and the sound."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from homeassistant.components.media_player import (
+    BrowseError,
     BrowseMedia,
     MediaClass,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
-    MediaType,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -21,6 +22,14 @@ from . import TrebucketConfigEntry
 from .entity import TrebucketEntity
 
 GAME = "game"
+FOLDER = "directory"
+ROOT = "library"
+RECENT = "recent"
+FAVOURITES = "favourites"
+ALL = "all"
+RECENT_COUNT = 24
+# Folders of folders: (content id, the library field, title).
+GROUPS = [("genre", "genre", "Genres"), ("platform", "platform", "Platforms")]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: TrebucketConfigEntry, add: AddEntitiesCallback) -> None:
@@ -205,28 +214,107 @@ class TrebucketPlayer(TrebucketEntity, MediaPlayerEntity):
         action = "poweroff" if power.get("poweroff") else "suspend"
         await self.coordinator.command("power", action=action)
 
+    # ---- the library, as folders of covers (like Kodi's)
+
     async def async_browse_media(
         self, media_content_type: str | None = None, media_content_id: str | None = None
     ) -> BrowseMedia:
-        children = [
-            BrowseMedia(
-                media_class=MediaClass.GAME,
-                media_content_id=g["id"],
-                media_content_type=GAME,
-                title=g.get("title") or g["id"],
-                can_play=True,
-                can_expand=False,
-                thumbnail=self.get_browse_image_url(GAME, g["id"]),
-            )
-            for g in self._games()
-        ]
+        games = self._games()
+        path = media_content_id or ROOT
+        if path == ROOT:
+            return self._root(games)
+        if path == RECENT:
+            played = sorted((g for g in games if g.get("lastPlayed")), key=lambda g: g["lastPlayed"], reverse=True)
+            return self._folder(path, "Recently played", played[:RECENT_COUNT])
+        if path == FAVOURITES:
+            return self._folder(path, "Favourites", [g for g in games if g.get("favourite")])
+        if path == ALL:
+            return self._folder(path, "All games", games)
+        for group, field, title in GROUPS:
+            if path == group:
+                return self._groups(group, field, title, games)
+            if path.startswith(group + "/"):
+                name = path[len(group) + 1 :]
+                return self._folder(path, name, [g for g in games if name in _values(g, field)])
+        raise BrowseError(f"no such folder: {path}")
+
+    def _root(self, games: list[dict[str, Any]]) -> BrowseMedia:
+        folders: list[tuple[str, str, list[dict[str, Any]]]] = []
+        played = sorted((g for g in games if g.get("lastPlayed")), key=lambda g: g["lastPlayed"], reverse=True)
+        if played:
+            folders.append((RECENT, "Recently played", played))
+        favourites = [g for g in games if g.get("favourite")]
+        if favourites:
+            folders.append((FAVOURITES, "Favourites", favourites))
+        folders.append((ALL, "All games", games))
+        for group, field, title in GROUPS:
+            members = [g for g in games if _values(g, field)]
+            if members:
+                folders.append((group, title, members))
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id="library",
-            media_content_type=MediaType.APPS,
+            media_content_id=ROOT,
+            media_content_type=FOLDER,
             title="trebucket",
             can_play=False,
             can_expand=True,
-            children=children,
+            children=[self._dir(fid, title, members) for fid, title, members in folders],
+            children_media_class=MediaClass.DIRECTORY,
+        )
+
+    def _groups(self, group: str, field: str, title: str, games: list[dict[str, Any]]) -> BrowseMedia:
+        by: dict[str, list[dict[str, Any]]] = {}
+        for g in games:
+            for v in _values(g, field):
+                by.setdefault(v, []).append(g)
+        return BrowseMedia(
+            media_class=MediaClass.DIRECTORY,
+            media_content_id=group,
+            media_content_type=FOLDER,
+            title=title,
+            can_play=False,
+            can_expand=True,
+            children=[self._dir(f"{group}/{name}", name, by[name]) for name in sorted(by, key=str.casefold)],
+            children_media_class=MediaClass.DIRECTORY,
+        )
+
+    def _dir(self, folder: str, title: str, games: list[dict[str, Any]]) -> BrowseMedia:
+        """A folder, shown with the cover of its first game."""
+        return BrowseMedia(
+            media_class=MediaClass.DIRECTORY,
+            media_content_id=folder,
+            media_content_type=FOLDER,
+            title=f"{title} ({len(games)})",
+            can_play=False,
+            can_expand=True,
+            thumbnail=self.get_browse_image_url(GAME, games[0]["id"]) if games else None,
+        )
+
+    def _folder(self, folder: str, title: str, games: list[dict[str, Any]]) -> BrowseMedia:
+        return BrowseMedia(
+            media_class=MediaClass.DIRECTORY,
+            media_content_id=folder,
+            media_content_type=FOLDER,
+            title=title,
+            can_play=False,
+            can_expand=True,
+            children=[
+                BrowseMedia(
+                    media_class=MediaClass.GAME,
+                    media_content_id=g["id"],
+                    media_content_type=GAME,
+                    title=g.get("title") or g["id"],
+                    can_play=True,
+                    can_expand=False,
+                    thumbnail=self.get_browse_image_url(GAME, g["id"]),
+                )
+                for g in games
+            ],
             children_media_class=MediaClass.GAME,
         )
+
+
+def _values(game: dict[str, Any], field: str) -> list[str]:
+    """A genre or platform field split into its parts ("Windows / Linux")."""
+    raw = game.get(field) or ""
+    return [v.strip() for v in re.split(r"[,/;|]", str(raw)) if v.strip()]
