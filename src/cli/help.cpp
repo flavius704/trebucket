@@ -578,9 +578,10 @@ config code-execution [forbid --yes]
   start`, MCP, sync.) What it does still: serve games over HTTP and take
   saves. Over MCP only what reads is left; a request that names a file
   inside a config folder gets 403, and trebucket.json is out of reach of
-  the data routes at all times. The aim: a server open to the internet
-  gives away, if a password or key is stolen, what trebucket holds and not
-  the machine.
+  the data routes at all times. For a machine that only hands out games:
+  a stolen password or key then gives away what trebucket holds, not a way
+  to run programs. One more wall on the LAN, not a reason to open a server
+  to the internet.
 
   One way: nothing in trebucket can allow it again, including this command.
   Allowing takes setting codeExecution=allow by hand in the [security]
@@ -664,11 +665,14 @@ old mcp/* settings until set.
                    The expired get 401 and sign in again with the password;
                    a token cannot renew itself. The admin key does not expire
 
-To open this to the internet: a reverse proxy or WAF for HTTPS, token-days,
-and `trebucket config code-execution forbid` (see `trebucket help config`).
+This is a server for the LAN. HTTP is plain, and trebucket does no
+encryption. Don't open it to the internet, not even behind a reverse proxy
+with HTTPS: a launcher runs programs, so a stolen password or key means
+code running on this machine. Play away from home over a VPN instead.
+`trebucket config code-execution forbid` makes a machine that only hands
+out games start nothing at all (see `trebucket help config`).
 
-HTTP is plain: for HTTPS or access from outside put a reverse proxy in
-front (and list it in trusted-proxies). Every route but the status needs
+Every route but the status needs
 "Authorization: Bearer <key>" (admin) or HTTP Basic with a profile's name
 and password (`trebucket profile passwd`); profiles without a password
 cannot sign in over the network. 10 failed sign-ins in 10 minutes from one
@@ -1184,7 +1188,8 @@ and its kept builds.
 remade), as does `remote update`. --check only compares.
 
 Only the server's admins (or the key) change its library or settings over
-the network; the server's reverse proxy is what adds HTTPS.
+the network. The server is meant for the LAN, and its HTTP is plain: see
+`trebucket help serve`.
 
 --json (status): {"url", "dir", "keepSources", "syncSaves", "signIns": {...},
                   "games": [{"id", "folder"}], "profile", "signedIn", "pending"}

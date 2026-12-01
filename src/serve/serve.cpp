@@ -226,8 +226,8 @@ void ServeDaemon::applySettings()
                 quint16 port = 0;
                 QString ignored;
                 if (parseListen(listen, &bound, &port, &ignored) && !bound.isLoopback())
-                    log(QStringLiteral("not on loopback and without TLS: the key, passwords and tokens cross the "
-                                       "network readable; use a tunnel or a reverse proxy with HTTPS"));
+                    log(QStringLiteral("listening beyond this machine, over plain HTTP: keep it on the LAN, and "
+                                       "do not open it to the internet"));
             } else if (!retry || e != m_httpError) {
                 log(e);
             }

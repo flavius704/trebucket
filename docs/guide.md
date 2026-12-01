@@ -786,26 +786,44 @@ Its settings belong to the machine (they stay in
 share) and a running daemon applies them at once; the window's
 Settings → Server shows the same. Over HTTP, profiles sign in with their
 name and password (`trebucket profile passwd`), and the admin key opens
-everything. The HTTP is plain: for HTTPS, or for access from outside, put
-a reverse proxy in front and name it with
-`trebucket serve set trusted-proxies ADDR`. `dist/` has an OpenRC script
+everything. The HTTP is plain and meant for the LAN: see
+[Keep it on the LAN](#keep-it-on-the-lan). `dist/` has an OpenRC script
 and a systemd user unit for running it as a service. `trebucket help serve`
 lists the API.
 
-### Exposing it to the internet
+### Keep it on the LAN
+
+`serve` is a library server for home: the NAS hands its games to the
+machines in the house. Its HTTP is plain, and trebucket will not encrypt
+it; nothing it sends between your own machines needs to be secret.
+
+Don't put it on the internet. A reverse proxy (Caddy, nginx) can add HTTPS
+and make it reachable from outside, but that is not a setup trebucket
+recommends or supports. trebucket is a launcher, and running programs is
+what it is for: whoever has a profile's password or a key can run code on
+the server as trebucket's user, and from there root on that machine is a
+technicality. To play away from home, come in over a VPN to your LAN
+instead.
+
+Two settings help on the LAN too:
 
 ```sh
-trebucket serve set trusted-proxies ADDR   # behind a reverse proxy or WAF
-trebucket serve set token-days 30          # sign-ins last a month
+trebucket serve set token-days 30          # sign-ins expire after a month
 trebucket config code-execution forbid --yes
 ```
 
 With code execution forbidden, trebucket starts nothing on this machine:
 no game, runner, hook or external tool, from the window, the kiosk, the
 command line or the network. It serves game packages and keeps saves and
-stats, and over MCP only what reads is left. If a key or a password is
-stolen, what is exposed is what trebucket holds (the game list, the games,
-the stats), and not the server.
+stats, and over MCP only what reads is left. This suits a NAS that only
+hands out games. A stolen key or password then gives away what trebucket
+holds (the game list, the games, the stats) rather than a way to run
+programs, as long as the switch holds. It is one more wall, not a reason
+to open the server to the internet: don't rely on it alone.
+
+`trebucket serve set trusted-proxies ADDR` names a reverse proxy whose
+`X-Forwarded-For` header gives the real client, for the sign-in limits and
+the access log.
 
 The switch goes one way. The window, the kiosk, the command line and MCP
 can all forbid; none of them can allow again. That takes editing

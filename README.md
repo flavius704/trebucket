@@ -231,12 +231,16 @@ trebucket profile passwd <profile>         # profiles sign in with a password
 trebucket serve status
 ```
 
-The HTTP is plain. For HTTPS, or for access from outside, put a reverse
-proxy in front, name it with `trebucket serve set trusted-proxies ADDR`,
-and consider `trebucket config code-execution forbid --yes`, which keeps
-trebucket from running anything on that machine. The
-[guide](docs/guide.md#running-in-the-background-trebucket-serve) has the
-details.
+**Keep it on your LAN.** `serve` is a library server for the machines at
+home, and its HTTP is plain on purpose: trebucket does no encryption. Don't
+put it on the internet, not even behind a reverse proxy that adds HTTPS. A
+launcher's job is to run programs, so a stolen profile password or key
+means code running on the server, and root on that machine is not far
+behind. `trebucket config code-execution forbid --yes` makes a machine
+start nothing at all, which narrows what a stolen password gives away, but
+don't let it be the only thing between the server and the internet. To
+play away from home, reach your LAN over a VPN. The
+[guide](docs/guide.md#keep-it-on-the-lan) has more.
 
 ### The kiosk on a TV
 

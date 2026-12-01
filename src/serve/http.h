@@ -19,9 +19,9 @@ class QTcpSocket;
 namespace tb {
 
 // A small HTTP/1.1 server for `trebucket serve`: one request per
-// connection (Connection: close), no TLS (a reverse proxy in front does
-// HTTPS), at most 256 connections (32 from one address), headers up to
-// 16 KiB, bodies up to maxBody (or what the body
+// connection (Connection: close), no TLS (it is for the LAN), at most 256
+// connections (32 from one address), headers up to 16 KiB, bodies up to
+// maxBody (or what the body
 // limit callback allows for the request; bodies over 1 MiB are spooled to
 // a temp file, bodyFile, instead of body). Responses may stream a file
 // (HttpResponse::fromFile, with Range).

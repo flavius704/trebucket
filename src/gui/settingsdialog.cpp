@@ -402,7 +402,8 @@ SettingsDialog::SettingsDialog(std::function<void()> beforeSwitch, std::function
     m_listen->setPlaceholderText(defaultServeListen());
     mf->addRow(tr("Listen on:"), m_listen);
     mf->addRow(note(tr("HOST:PORT. 127.0.0.1 is this machine only; 0.0.0.0 (or a LAN or tailnet address) lets other "
-                       "machines in. Plain HTTP: put a reverse proxy in front for HTTPS.")));
+                       "machines in. Plain HTTP, for the LAN only: don't open it to the internet, where a stolen password "
+                       "lets anyone run programs on this machine.")));
     m_proxies = new QLineEdit;
     m_proxies->setPlaceholderText(tr("none"));
     mf->addRow(tr("Trusted proxies:"), m_proxies);
