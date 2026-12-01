@@ -858,3 +858,73 @@ and go with the next session or `remote sync`. The window asks before
 playing when the server has an update; `launch` says so and plays what is
 here. Settings → Remote has the same switches: whether saves are synced,
 whether downloaded sources are kept once built, and where remote games go.
+
+## Home Assistant
+
+`custom_components/trebucket` in this repository is a Home Assistant
+integration (install it through HACS as a custom repository, or copy the
+folder into Home Assistant's `custom_components`). It talks to `serve` on
+the machine the games run on, over the same plain HTTP, so the same rule
+holds: [keep it on the LAN](#keep-it-on-the-lan).
+
+On the game machine:
+
+```sh
+trebucket serve set http on
+trebucket serve set listen 0.0.0.0:7480   # or the machine's LAN address
+trebucket serve key --ha --new            # the Home Assistant key (tbh_…)
+trebucket serve start
+```
+
+With `avahi-publish-service` installed (avahi's utilities), `serve`
+announces itself on the LAN (`_trebucket._tcp`) while it listens beyond
+this machine, and Home Assistant offers to add it; otherwise add it by hand
+with the address and port. Either way it asks for the key.
+
+The Home Assistant key reaches less than the serve key: the library (with
+this machine's remote games too, since they launch here), the sessions,
+covers and `/api/v1/control`, nothing else; no MCP, no edits.
+`trebucket serve key --ha` shows it, `--ha --new` replaces it and
+`--ha --delete` drops it.
+
+What Home Assistant can do depends on what is open on that machine:
+
+- `serve` alone: the library, the games running and the play time.
+- With a front end, the kiosk or the window (whichever holds the front
+  socket first): launch a game (as the front end's current profile, or
+  another one with the `trebucket.launch` service), stop it, pause it
+  (through the game's `pauseKeys`; a game without them cannot pause),
+  change its disc, press buttons, set the volume and the sound output,
+  pick the profile, and suspend, reboot or power off the machine. Power is
+  refused while a game runs or starts.
+
+The buttons (the remote entity's `send_command`: `up`, `down`, `left`,
+`right`, `enter`, `back`, `menu`, `view`, `home`, `prev`, `next`, `x`,
+`y`) go to whatever is in front: the kiosk's menus, or the game, typed
+through uinput (the same way `quitKeys` are). A launch from Home Assistant
+starts the game on this machine, so a Local profile can launch too; with
+code execution forbidden, nothing launches.
+
+The entities: a media player (the game in front, its cover, the library as
+sources, stop, pause and volume), a remote, sensors (the game, the games
+running, what is starting and how far, play time per profile, gamepad
+batteries), selects (profile, sound output), buttons (suspend, reboot,
+power off, stop the game, next disc) and binary sensors (a front end open,
+playing). A game's end fires the `trebucket_game_ended` event, with the
+session report; a disc change fires `trebucket_disc`.
+
+Under it is the control API, open to the Home Assistant key, the serve key
+and admin profiles:
+
+- `GET /api/v1/control/state`: the front end's state (`null` without one),
+  the sessions, whether code may run.
+- `GET /api/v1/control/events?after=SEQ&wait=SECONDS`: a long poll (up to
+  25 s) for what happened after `SEQ`; without `after`, or with one too
+  old, it answers at once with `reset: true` and the whole state.
+- `GET /api/v1/control/stats?profile=ID`: play time and the last game.
+- `POST /api/v1/control/CMD` with a JSON object: `launch` (`game`,
+  `version`, `profile`, `update`), `stop`, `pause` (`paused`), `key`
+  (`key`), `volume` (`level`, `step`, `muted`), `output` (`name`), `power`
+  (`action`: `suspend`, `reboot`, `poweroff`), `profile` (`profile`),
+  `disc` (`target`: `next`, `previous`, `eject` or a number; `drive`).
+  Without a front end they answer 409 `no_frontend`.

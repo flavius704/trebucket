@@ -48,6 +48,10 @@ public:
     Q_INVOKABLE bool toggleMute() { return step(QStringLiteral("mute")); }
     // "up", "down" or "mute".
     Q_INVOKABLE bool step(const QString &what);
+    // To a level (clamped to 0..100), unmuted; and mute on or off. False
+    // without a sound server tool.
+    bool setLevel(int percent);
+    bool setMuted(bool muted);
     // Reads the level again.
     Q_INVOKABLE void refresh();
     // fn once the level has been read again after everything asked so far

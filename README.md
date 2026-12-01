@@ -56,6 +56,10 @@ still work in 20 years.
   its first launch, and syncs each profile's saves with the server.
 - **Games kept off the network**, per game, in a network namespace of their
   own.
+- **Home Assistant.** An integration (in `custom_components/`, for HACS)
+  shows the library, what is playing and the play time, and through the
+  kiosk or the window launches, stops and pauses games, presses buttons
+  and sets the volume.
 
 Each game folder holds its own `trebucket.json`, so a folder can be copied
 to another machine and added there. What belongs to the machine (where Wine
@@ -241,6 +245,22 @@ start nothing at all, which narrows what a stolen password gives away, but
 don't let it be the only thing between the server and the internet. To
 play away from home, reach your LAN over a VPN. The
 [guide](docs/guide.md#keep-it-on-the-lan) has more.
+
+### Home Assistant
+
+Add this repository to HACS as a custom repository (type: integration), or
+copy `custom_components/trebucket` into Home Assistant's
+`custom_components`. On the game machine, turn on HTTP on the LAN as above
+and make a key for it:
+
+```sh
+trebucket serve key --ha --new   # reaches the library and the controls only
+```
+
+Home Assistant finds the machine by itself when `avahi-publish-service` is
+installed there; otherwise add trebucket under Settings → Devices &
+services with its address. The [guide](docs/guide.md#home-assistant) lists
+what it can do.
 
 ### The kiosk on a TV
 

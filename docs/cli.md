@@ -1058,6 +1058,7 @@ trebucket serve status
 trebucket serve start | stop
 trebucket serve autostart [on|off]
 trebucket serve key [--new [--yes]]
+trebucket serve key --ha [--new [--yes] | --delete]
 trebucket serve set http|sessions on|off
 trebucket serve set listen HOST:PORT
 trebucket serve set trusted-proxies ADDR[,ADDR|CIDR...]
@@ -1084,6 +1085,9 @@ old mcp/* settings until set.
   key              the admin key: 32 random bytes, shown by `serve key`;
                    --new makes one (replacing it needs --yes and locks out
                    its clients)
+  haKey            the Home Assistant key (tbh_…), `serve key --ha`: the
+                   library (with this machine's remote games), sessions,
+                   covers and /api/v1/control only; --delete drops it
   trusted-proxies  addresses or CIDRs of reverse proxies whose
                    X-Forwarded-For names the client (sign-in throttling,
                    the access log); a bad entry trusts none
@@ -1102,7 +1106,8 @@ out games start nothing at all (see `trebucket help config`).
 
 Every route but the status needs
 "Authorization: Bearer <key>" (admin) or HTTP Basic with a profile's name
-and password (`trebucket profile passwd`); profiles without a password
+and password (`trebucket profile passwd`), or the Home Assistant key (only
+the routes marked HA); profiles without a password
 cannot sign in over the network. 10 failed sign-ins in 10 minutes from one
 client get 429 until the window passes, except for a sign-in already proven;
 so do more than 20 unproven password checks in 10 seconds, from all clients
@@ -1124,6 +1129,29 @@ this API is not for web pages. At most 256 connections, 32 per client (a
                                    code_execution_forbidden if forbidden
   POST /api/v1/games/ID/stop       admin, or the profile that launched it
   POST /mcp                        MCP (the admin key or an admin profile)
+The library, games/ID, games/ID/cover, sessions and me are open to the
+Home Assistant key too. The control routes are for the keys and admin
+profiles; they reach the front end in use here (the kiosk or the window),
+and without one their POSTs get 409 no_frontend:
+  GET  /api/v1/control/state       {"frontend": its state or null,
+                                   "sessions", "codeExecution", "version"}
+  GET  /api/v1/control/events      ?after=SEQ&wait=SECONDS (up to 25): a
+                                   long poll, {"seq", "events": [{"seq",
+                                   "event"}]}; without after, or one too
+                                   old, at once with "reset": true, "state"
+  GET  /api/v1/control/stats       ?profile=ID: play time, games played,
+                                   the last one, per game
+  POST /api/v1/control/CMD         a JSON object; CMD is launch {"game",
+                                   "version"?, "profile"?, "update"?}, stop,
+                                   pause {"paused"?}, key {"key"}, volume
+                                   {"level"?, "step"?, "muted"?}, output
+                                   {"name"}, power {"action": suspend,
+                                   reboot or poweroff; refused while a game
+                                   runs}, profile {"profile"}, disc
+                                   {"target", "drive"?}
+While HTTP listens beyond this machine and avahi-publish-service is
+installed, serve announces itself over mDNS as _trebucket._tcp (Home
+Assistant finds it).
 Errors: {"error": {"code", "message"}} with the HTTP status.
 
 serve status   whether it runs, its HTTP address and errors, the settings
@@ -1132,13 +1160,15 @@ serve start    starts it in the background (output to serve.log in the
 serve autostart on|off
                the XDG autostart entry (~/.config/autostart)
 
---json: status {"running", "url", "http", "listen", "hasKey",
-        "trustedProxies", "tokenDays", "sessions", "autostart", "daemon": {"pid",
+--json: status {"running", "url", "http", "listen", "hasKey", "hasHaKey",
+        "announced", "trustedProxies", "tokenDays", "sessions", "autostart", "daemon": {"pid",
         "started", "version", "configDir", "mcp", "http": {"enabled",
-        "listen", "listening", "hasKey", "trustedProxies", "error"?,
+        "listen", "listening", "hasKey", "hasHaKey", "announced",
+        "trustedProxies", "error"?,
         "proxyError"?}, "sessions": {"enabled", "listening", "error"?},
         "localCopy"}|null}; start: the daemon object; stop {"stopped": pid};
-        autostart {"autostart", "file"}; key {"key", "new", "listen"};
+        autostart {"autostart", "file"}; key {"key", "new", "listen",
+        "ha"}; key --ha --delete {"deleted"};
         set: as status without "daemon"
 ```
 

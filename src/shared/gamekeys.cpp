@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: EUPL-1.2
-#include "gamekeys.h"
+#include "shared/gamekeys.h"
 
 #include "core/util.h"
 

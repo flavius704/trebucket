@@ -27,12 +27,15 @@
 #include <QJsonDocument>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QSysInfo>
 #include <QTimer>
 
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <utility>
+
+#include <sys/prctl.h>
 
 namespace tb {
 
@@ -113,10 +116,44 @@ ServeDaemon::ServeDaemon(const Options &opt, QObject *parent) : QObject(parent),
 
 ServeDaemon::~ServeDaemon()
 {
+    announce(0);   // avahi-publish-service withdraws it on SIGTERM
     if (m_lock) {
         QFile::remove(statusPath());
         log(QStringLiteral("stopped"));
     }
+}
+
+void ServeDaemon::announce(quint16 port)
+{
+    if (port == m_announced && (!port || m_announce))
+        return;
+    if (m_announce) {
+        m_announce->disconnect(this);
+        m_announce->terminate();
+        m_announce->waitForFinished(2000);
+        delete m_announce;
+        m_announce = nullptr;
+    }
+    m_announced = port;
+    if (!port)
+        return;
+    const QString program = QStandardPaths::findExecutable(QStringLiteral("avahi-publish-service"));
+    if (program.isEmpty())
+        return;
+    m_announce = new QProcess(this);
+    m_announce->setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    m_announce->setStandardOutputFile(QProcess::nullDevice());
+    // It goes with serve, even when serve is killed.
+    m_announce->setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGTERM); });
+    connect(m_announce, &QProcess::finished, this, [this](int code) {
+        log(QStringLiteral("mDNS announcement ended (avahi-publish-service, code %1)").arg(code));
+        m_announce->deleteLater();
+        m_announce = nullptr;
+    });
+    m_announce->start(program, {QStringLiteral("trebucket on %1").arg(QSysInfo::machineHostName()),
+                                QStringLiteral("_trebucket._tcp"), QString::number(port),
+                                QStringLiteral("version=" TREBUCKET_VERSION), QStringLiteral("path=/api/v1")});
+    log(QStringLiteral("announced on the LAN (mDNS _trebucket._tcp, port %1)").arg(port));
 }
 
 void ServeDaemon::log(const QString &line) const
@@ -173,6 +210,7 @@ bool ServeDaemon::start(QString *err)
         applySettings();   // the config folder may have come back
     });
     applySettings();
+    startControl();
     m_sync->start();
     log(QStringLiteral("started (pid %1, config %2)").arg(QCoreApplication::applicationPid()).arg(configDir()));
     return true;
@@ -236,7 +274,15 @@ void ServeDaemon::applySettings()
         }
         m_httpError = e;
     }
-    if (s.key != m_settings.key || s.trustedProxies != m_settings.trustedProxies || s.tokenDays != m_settings.tokenDays) {
+    {
+        QHostAddress bound;
+        quint16 port = 0;
+        QString ignored;
+        const bool beyond = m_http->isListening() && parseListen(m_http->listenAddress(), &bound, &port, &ignored)
+                            && !bound.isLoopback();
+        announce(beyond ? port : 0);
+    }
+    if (s.key != m_settings.key || s.haKey != m_settings.haKey || s.trustedProxies != m_settings.trustedProxies || s.tokenDays != m_settings.tokenDays) {
         m_authCache.clear();
         m_authDenied.clear();
     }
@@ -249,8 +295,16 @@ void ServeDaemon::applySettings()
     const bool wantSessions = !m_opt.noSessions && s.sessions && !forbidden;
     if (wantSessions && !m_sessions) {
         m_sessions = new SessionManager(this);
-        connect(m_sessions, &SessionManager::sessionEnded, this, [this](const QString &folder, const QJsonObject &) {
+        connect(m_sessions, &SessionManager::sessionEnded, this, [this](const QString &folder, const QJsonObject &report) {
             log(QStringLiteral("session ended: %1").arg(folder));
+            controlEvent({{QStringLiteral("event"), QStringLiteral("ended")},
+                          {QStringLiteral("folder"), folder},
+                          {QStringLiteral("report"), report},
+                          {QStringLiteral("by"), QStringLiteral("serve")}});
+        });
+        // Games serve itself runs (from the CLI, or launched over HTTP).
+        connect(m_sessions, &SessionManager::sessionsChanged, this, [this] {
+            controlEvent({{QStringLiteral("event"), QStringLiteral("sessions")}});
         });
         trySessions();
     } else if (!wantSessions && m_sessions) {
@@ -293,6 +347,8 @@ QJsonObject ServeDaemon::status() const
                                                     : (m_opt.listen.isEmpty() ? m_settings.listen : m_opt.listen)},
                      {QStringLiteral("listening"), m_http && m_http->isListening()},
                      {QStringLiteral("hasKey"), !m_settings.key.isEmpty()},
+                     {QStringLiteral("hasHaKey"), !m_settings.haKey.isEmpty()},
+                     {QStringLiteral("announced"), m_announce != nullptr},
                      {QStringLiteral("trustedProxies"), QJsonArray::fromStringList(m_settings.trustedProxies)}};
     if (!m_httpError.isEmpty())
         http.insert(QStringLiteral("error"), m_httpError);
@@ -419,6 +475,11 @@ ServeDaemon::Principal ServeDaemon::authenticate(const HttpRequest &req, HttpRes
             return denied(QStringLiteral("the sign-in is no longer valid (password changed or signed out); sign in again"));
         who = Principal{true, p->admin, false, p->id, p->displayName()};
         who.viaToken = true;
+    } else if (auth.startsWith("Bearer tbh_")) {
+        if (m_settings.haKey.isEmpty() || !sameSecret(auth.mid(7).trimmed(), m_settings.haKey.toUtf8()))
+            return denied(QStringLiteral("wrong key"));
+        who = Principal{true, false, true, QString(), QStringLiteral("Home Assistant")};
+        who.ha = true;
     } else if (auth.startsWith("Bearer ")) {
         if (!sameSecret(auth.mid(7).trimmed(), m_settings.key.toUtf8()))
             return denied(QStringLiteral("wrong key"));
@@ -488,6 +549,7 @@ void ServeDaemon::handle(const HttpRequest &req, const std::function<void(const 
             {QStringLiteral("mcp"), mcpBuiltIn()},
             {QStringLiteral("sessions"), m_sessions != nullptr},
             {QStringLiteral("codeExecution"), codeExecutionSetting()},
+            {QStringLiteral("control"), true},
             {QStringLiteral("signIn"), QJsonObject{{QStringLiteral("key"), !m_settings.key.isEmpty()},
                                                    {QStringLiteral("profiles"), withPassword > 0}}}}));
         return;
@@ -556,6 +618,16 @@ void ServeDaemon::handle(const HttpRequest &req, const std::function<void(const 
 
     const QString rest = path.mid(QStringLiteral("/api/v1/").size());
     const QStringList parts = rest.split(QLatin1Char('/'));
+    // The Home Assistant key reads the library and controls the front end;
+    // it changes nothing else, and runs nothing but through the front end.
+    if (who.ha) {
+        const bool readGame = parts.size() >= 2 && parts.size() <= 3 && parts[0] == QLatin1String("games")
+                              && (parts.size() == 2 || parts[2] == QLatin1String("cover"));
+        if (path == QLatin1String("/mcp")
+            || !(rest == QLatin1String("me") || rest == QLatin1String("sessions") || rest == QLatin1String("library")
+                 || rest == QLatin1String("control") || rest.startsWith(QLatin1String("control/")) || readGame))
+            return forbidden(QStringLiteral("the Home Assistant key reaches only the library, the sessions and /api/v1/control"));
+    }
 
     if (rest == QLatin1String("me")) {
         if (!get)
@@ -564,7 +636,7 @@ void ServeDaemon::handle(const HttpRequest &req, const std::function<void(const 
             {QStringLiteral("profile"), who.profile.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(who.profile)},
             {QStringLiteral("name"), who.name.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(who.name)},
             {QStringLiteral("admin"), who.admin},
-            {QStringLiteral("via"), who.viaKey ? QStringLiteral("key") : QStringLiteral("password")}}));
+            {QStringLiteral("via"), who.ha ? QStringLiteral("ha") : who.viaKey ? QStringLiteral("key") : QStringLiteral("password")}}));
         return;
     }
     if (rest == QLatin1String("sessions")) {
@@ -593,6 +665,8 @@ void ServeDaemon::handle(const HttpRequest &req, const std::function<void(const 
                                     msg.isEmpty() ? QString::fromUtf8(err.trimmed()) : msg));
     };
 
+    if (handleControl(req, who, rest, respond))
+        return;
     if (handleRemote(req, who, rest, respond))
         return;
 
@@ -600,13 +674,23 @@ void ServeDaemon::handle(const HttpRequest &req, const std::function<void(const 
         if (!get)
             return notAllowed("GET, HEAD");
         runCli(profileArg + QStringList{QStringLiteral("list"), QStringLiteral("--json")},
-               [cliAnswer](int code, const QByteArray &out, const QByteArray &err) {
-                   cliAnswer(code, out, err, [](const QJsonDocument &d) {
-                       // This machine's own remote games are not passed on.
+               [cliAnswer, mirrors = who.ha || req.query.queryItemValue(QStringLiteral("mirrors")) == QLatin1String("1")](
+                   int code, const QByteArray &out, const QByteArray &err) {
+                   cliAnswer(code, out, err, [mirrors](const QJsonDocument &d) {
+                       // This machine's own remote games are not passed on
+                       // to another trebucket; Home Assistant, which only
+                       // launches them here, gets them, marked.
                        QJsonArray games;
-                       for (const QJsonValue &g : d.array())
-                           if (!isRemoteMirror(g.toObject().value(QLatin1String("folder")).toString()))
+                       for (const QJsonValue &g : d.array()) {
+                           const bool mirror = isRemoteMirror(g.toObject().value(QLatin1String("folder")).toString());
+                           if (!mirror) {
                                games.append(g);
+                           } else if (mirrors) {
+                               QJsonObject o = g.toObject();
+                               o.insert(QStringLiteral("mirror"), true);
+                               games.append(o);
+                           }
+                       }
                        return QJsonObject{{QStringLiteral("games"), games}};
                    });
                });

@@ -91,6 +91,7 @@ struct ServeSettings {
     bool http = false;
     QString listen;
     QString key;
+    QString haKey;                              // Home Assistant's: /api/v1/control and reading
     QStringList trustedProxies;
     bool sessions = true;
     int tokenDays = 0;                          // sign-in tokens live this long; 0 = for ever
@@ -99,6 +100,7 @@ struct ServeSettings {
 ServeSettings serveSettings();
 QString serveKey();
 QString generateServeKey();                     // stores and returns a new key
+QString generateServeHaKey();                   // the same for serve/haKey
 // The secret sign-in tokens are signed with (serve/tokenSecret), made on
 // first use. Removing it signs every client out.
 QString serveTokenSecret();

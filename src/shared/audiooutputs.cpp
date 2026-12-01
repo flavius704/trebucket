@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: EUPL-1.2
-#include "audiooutputs.h"
+#include "shared/audiooutputs.h"
 
 #include "core/settings.h"
 

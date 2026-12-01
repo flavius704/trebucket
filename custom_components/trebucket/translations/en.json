@@ -1,0 +1,142 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "trebucket",
+        "description": "The machine running `trebucket serve` with HTTP on (serve/listen on its LAN address). Make a key for Home Assistant there with `trebucket serve key --ha --new`.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "api_key": "Home Assistant key"
+        }
+      },
+      "reauth_confirm": {
+        "title": "trebucket",
+        "description": "The key was refused. Show it with `trebucket serve key --ha`, or make a new one with `trebucket serve key --ha --new`.",
+        "data": {
+          "api_key": "Home Assistant key"
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "trebucket",
+        "description": "Found {name} at {host}:{port}. Make a key for Home Assistant there with `trebucket serve key --ha --new`, and give it here.",
+        "data": {
+          "api_key": "Home Assistant key"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach trebucket there. Is `trebucket serve` running with HTTP on that address?",
+      "invalid_auth": "The key was refused.",
+      "too_old": "This trebucket has no Home Assistant support; update it."
+    },
+    "abort": {
+      "already_configured": "This trebucket is already added.",
+      "reauth_successful": "The new key works."
+    },
+    "flow_title": "{name}"
+  },
+  "entity": {
+    "binary_sensor": {
+      "frontend": {
+        "name": "Front end"
+      },
+      "playing": {
+        "name": "Playing"
+      }
+    },
+    "sensor": {
+      "game": {
+        "name": "Game"
+      },
+      "games_running": {
+        "name": "Games running"
+      },
+      "starting": {
+        "name": "Starting"
+      },
+      "play_time": {
+        "name": "Play time {profile}"
+      },
+      "gamepad_battery": {
+        "name": "{pad} battery"
+      }
+    },
+    "select": {
+      "profile": {
+        "name": "Profile"
+      },
+      "output": {
+        "name": "Sound output"
+      }
+    },
+    "button": {
+      "suspend": {
+        "name": "Suspend"
+      },
+      "reboot": {
+        "name": "Reboot"
+      },
+      "poweroff": {
+        "name": "Power off"
+      },
+      "stop": {
+        "name": "Stop game"
+      },
+      "next_disc": {
+        "name": "Next disc"
+      }
+    },
+    "remote": {
+      "remote": {
+        "name": "Remote"
+      }
+    }
+  },
+  "services": {
+    "launch": {
+      "name": "Launch a game",
+      "description": "Starts a game on the trebucket machine, through its front end (the kiosk or the window).",
+      "fields": {
+        "device_id": {
+          "name": "Machine",
+          "description": "The trebucket machine; needed only with more than one."
+        },
+        "game": {
+          "name": "Game",
+          "description": "The game's id or title."
+        },
+        "version": {
+          "name": "Version",
+          "description": "The version to start; the game's default without it."
+        },
+        "profile": {
+          "name": "Profile",
+          "description": "Who plays; the front end's current profile without it."
+        },
+        "update": {
+          "name": "Update",
+          "description": "For a remote game: fetch the server's changes first."
+        }
+      }
+    },
+    "change_disc": {
+      "name": "Change disc",
+      "description": "Changes the disc of the game in front.",
+      "fields": {
+        "device_id": {
+          "name": "Machine",
+          "description": "The trebucket machine; needed only with more than one."
+        },
+        "target": {
+          "name": "Disc",
+          "description": "next, previous, eject or a disc's number."
+        },
+        "drive": {
+          "name": "Drive",
+          "description": "The drive letter, for a game with more than one."
+        }
+      }
+    }
+  }
+}

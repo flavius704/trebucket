@@ -362,6 +362,7 @@ ServeSettings serveSettings()
     if (s.listen.isEmpty())
         s.listen = defaultServeListen();
     s.key = serveValue(QStringLiteral("key"), "mcp/key").toString();
+    s.haKey = serveValue(QStringLiteral("haKey"), nullptr).toString();
     const QVariant p = serveValue(QStringLiteral("trustedProxies"), nullptr);
     const QStringList raw = p.typeId() == QMetaType::QStringList ? p.toStringList()
                                                                  : p.toString().split(QLatin1Char(','));
@@ -458,15 +459,17 @@ QString serveTokenSecret()
     return secret;
 }
 
-QString generateServeKey()
+static QString newServeKey(const QString &name, const QString &prefix)
 {
     QByteArray raw(32, Qt::Uninitialized);
     QRandomGenerator::system()->fillRange(reinterpret_cast<quint32 *>(raw.data()), raw.size() / 4);
-    const QString key = QStringLiteral("tbk_")
-        + QString::fromLatin1(raw.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    const QString key = prefix + QString::fromLatin1(raw.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
     mkpath(defaultConfigDir());
-    setServeSetting(QStringLiteral("key"), key);
+    setServeSetting(name, key);
     return key;
 }
+
+QString generateServeKey() { return newServeKey(QStringLiteral("key"), QStringLiteral("tbk_")); }
+QString generateServeHaKey() { return newServeKey(QStringLiteral("haKey"), QStringLiteral("tbh_")); }
 
 } // namespace tb

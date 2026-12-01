@@ -24,6 +24,8 @@ class GameFilter;
 class GameKeys;
 class GameList;
 class PadInput;
+class FrontBridge;
+class Power;
 class ProjectileJob;
 class SdlPad;
 class SessionManager;
@@ -145,7 +147,7 @@ public:
     QVariantMap prefs() const;
     bool canManageProfiles() const { return m_canManageProfiles; }
     bool canShowPdf() const;
-    QVariantMap powerActions() const { return m_power; }
+    QVariantMap powerActions() const;
     QString version() const;
     bool syncEnabled() const;
     QString syncStatus() const { return m_syncStatus; }
@@ -315,7 +317,6 @@ private:
     void syncFinished(const SyncReport &r);
     void setOffline(bool configOffline, int offlineGames);
     void loadPrefs();
-    void queryPower();
     // The volume bar over whatever is in front (a game): a window of its
     // own, made the first time.
     void showVolumeOverlay();
@@ -325,12 +326,17 @@ private:
     // Runs `f` once the game has the focus, the kiosk gone (or after a while).
     void whenGameHasFocus(std::function<void()> f);
     void startVolumeKeys();
+    void startBridge();
+    // Starts a game for `profile` (empty: the one playing here); returns
+    // why not, or empty.
+    QString launchFor(const QString &folder, const QString &version, bool update, const QString &profile);
 
     GameList *m_games = nullptr;
     GameFilter *m_filter = nullptr;
     QVariantMap m_prefs;
     bool m_canManageProfiles = false;
-    QVariantMap m_power;
+    Power *m_powerCtl = nullptr;
+    FrontBridge *m_bridge = nullptr;
     QString m_syncStatus;
     int m_opening = 0;   // links being extracted
     SessionManager *m_sessions = nullptr;

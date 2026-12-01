@@ -8,17 +8,19 @@
 #include "core/profiles.h"
 #include "core/settings.h"
 #include "core/supervisor.h"
-#include "kiosk/audiooutputs.h"
+#include "shared/audiooutputs.h"
 #include "kiosk/bluetooth.h"
 #include "kiosk/gamefilter.h"
-#include "kiosk/gamekeys.h"
+#include "shared/gamekeys.h"
 #include "kiosk/gamelist.h"
 #include "kiosk/kiosk.h"
 #include "kiosk/network.h"
 #include "kiosk/padinput.h"
-#include "kiosk/volume.h"
+#include "shared/volume.h"
 #include "kiosk/volumekeys.h"
 #include "shared/sessionmanager.h"
+#include "shared/frontbridge.h"
+#include "shared/frontcontrol.h"
 #ifdef TREBUCKET_HAVE_SDL
 #include "pad/helper.h"
 #endif
@@ -53,6 +55,7 @@
 #include <QTest>
 #include <QtEndian>
 
+#include <algorithm>
 #include <cstring>
 #include <utility>
 #include <fcntl.h>
@@ -1490,6 +1493,116 @@ private Q_SLOTS:
         QCOMPARE(pressed.at(0).at(0).toString(), QStringLiteral("up"));
         QCOMPARE(pressed.at(1).at(0).toString(), QStringLiteral("up"));
         QCOMPARE(pressed.at(2).at(0).toString(), QStringLiteral("mute"));
+    }
+
+    // What `trebucket serve` asks the kiosk for Home Assistant, on the front
+    // socket (frontbridge.h).
+    void frontBridge()
+    {
+        QVERIFY(writeFile(g_tmp->filePath(QStringLiteral("bin/wpctl.state")), "0.40 0"));
+        Kiosk kiosk;
+        QString err, listenErr;
+        QVERIFY2(kiosk.init(&err, &listenErr), qPrintable(err));
+        QQmlApplicationEngine engine;
+        QVERIFY2(kiosk.show(&engine, true, &err), qPrintable(err));
+        QQuickWindow *w = kiosk.window();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        QQuickItem *grid = find<QQuickItem>(w, "grid");
+        QVERIFY(grid);
+
+        FrontClient client;
+        QList<QJsonObject> events;
+        connect(&client, &FrontClient::event, this, [&events](const QJsonObject &e) { events << e; });
+        client.start();
+        QTRY_VERIFY(client.connected());
+        QJsonObject st = client.state();
+        QCOMPARE(st.value(QLatin1String("front")).toString(), QStringLiteral("kiosk"));
+        QCOMPARE(st.value(QLatin1String("inFront")).toString(), QStringLiteral("frontend"));
+        QVERIFY(st.value(QLatin1String("keys")).toArray().contains(QStringLiteral("up")));
+        QVERIFY(st.value(QLatin1String("sessions")).toArray().isEmpty());
+        QVERIFY(st.value(QLatin1String("starting")).isNull());
+        QTRY_COMPARE(client.state().value(QLatin1String("volume")).toObject().value(QLatin1String("level")).toInt(), 40);
+
+        const auto ask = [&client](const QJsonObject &req) {
+            QJsonObject out;
+            bool done = false;
+            client.request(req, [&](const QJsonObject &a) {
+                out = a;
+                done = true;
+            });
+            QTest::qWaitFor([&done] { return done; }, 10000);
+            return out;
+        };
+        const auto cmd = [](const char *c, QJsonObject o = {}) {
+            o.insert(QStringLiteral("cmd"), QLatin1String(c));
+            return o;
+        };
+
+        // Buttons go to the kiosk while it is in front.
+        grid->setProperty("currentIndex", 0);
+        QJsonObject a = ask(cmd("key", {{QStringLiteral("key"), QStringLiteral("right")}}));
+        QVERIFY2(a.value(QLatin1String("ok")).toBool(), qPrintable(QJsonDocument(a).toJson()));
+        QCOMPARE(a.value(QLatin1String("to")).toString(), QStringLiteral("frontend"));
+        QTRY_COMPARE(grid->property("currentIndex").toInt(), 1);
+        QCOMPARE(ask(cmd("key", {{QStringLiteral("key"), QStringLiteral("nope")}})).value(QLatin1String("error")).toString(),
+                 QStringLiteral("usage"));
+        QCOMPARE(ask(cmd("explode")).value(QLatin1String("error")).toString(), QStringLiteral("usage"));
+
+        // The volume, set outright.
+        a = ask(cmd("volume", {{QStringLiteral("level"), 55}}));
+        QVERIFY2(a.value(QLatin1String("ok")).toBool(), qPrintable(QJsonDocument(a).toJson()));
+        QCOMPARE(a.value(QLatin1String("volume")).toObject().value(QLatin1String("level")).toInt(), 55);
+
+        // Who plays: only a profile there is.
+        QCOMPARE(ask(cmd("profile", {{QStringLiteral("profile"), QStringLiteral("nobody")}})).value(QLatin1String("error")).toString(),
+                 QStringLiteral("not_found"));
+        QCOMPARE(ask(cmd("launch", {{QStringLiteral("folder"), game("zulu")}, {QStringLiteral("profile"), QStringLiteral("nobody")}}))
+                     .value(QLatin1String("error")).toString(),
+                 QStringLiteral("not_found"));
+
+        // A launch; no power while it runs; the end comes as an event.
+        QSignalSpy ended(&kiosk, &Kiosk::gameEnded);
+        a = ask(cmd("launch", {{QStringLiteral("folder"), game("zulu")}}));
+        QVERIFY2(a.value(QLatin1String("ok")).toBool(), qPrintable(QJsonDocument(a).toJson()));
+        QCOMPARE(ask(cmd("launch", {{QStringLiteral("folder"), game("zulu")}})).value(QLatin1String("error")).toString(),
+                 QStringLiteral("cannot_launch"));
+        QCOMPARE(ask(cmd("power", {{QStringLiteral("action"), QStringLiteral("reboot")}})).value(QLatin1String("error")).toString(),
+                 QStringLiteral("game_running"));
+        QCOMPARE(ask(cmd("power", {{QStringLiteral("action"), QStringLiteral("explode")}})).value(QLatin1String("error")).toString(),
+                 QStringLiteral("usage"));
+        QVERIFY(ended.wait(20000));
+        QTRY_VERIFY(std::any_of(events.begin(), events.end(), [this](const QJsonObject &e) {
+            return e.value(QLatin1String("event")).toString() == QLatin1String("ended")
+                   && e.value(QLatin1String("folder")).toString() == game("zulu");
+        }));
+        QTRY_VERIFY(client.state().value(QLatin1String("sessions")).toArray().isEmpty()
+                    && client.state().value(QLatin1String("starting")).isNull());
+        QCOMPARE(ask(cmd("stop")).value(QLatin1String("error")).toString(), QStringLiteral("not_running"));
+        QCOMPARE(ask(cmd("pause")).value(QLatin1String("error")).toString(), QStringLiteral("not_running"));
+
+        // Gamepad batteries, from the kernel's power_supply devices.
+        const QString ps = g_tmp->filePath(QStringLiteral("power_supply"));
+        QVERIFY(writeFile(ps + QStringLiteral("/BAT0/scope"), "System\n"));
+        QVERIFY(writeFile(ps + QStringLiteral("/BAT0/capacity"), "90\n"));
+        QVERIFY(writeFile(ps + QStringLiteral("/ps-controller-battery-aa/scope"), "Device\n"));
+        QVERIFY(writeFile(ps + QStringLiteral("/ps-controller-battery-aa/capacity"), "65\n"));
+        QVERIFY(writeFile(ps + QStringLiteral("/ps-controller-battery-aa/model_name"), "Wireless Controller\n"));
+        QVERIFY(writeFile(ps + QStringLiteral("/ps-controller-battery-aa/status"), "Discharging\n"));
+        QVERIFY(writeFile(ps + QStringLiteral("/hid-xpad/scope"), "Device\n"));
+        QVERIFY(writeFile(ps + QStringLiteral("/hid-xpad/capacity_level"), "Low\n"));
+        const QJsonArray pads = FrontBridge::readGamepads(ps);
+        QCOMPARE(pads.size(), 2);
+        QCOMPARE(pads[0].toObject().value(QLatin1String("name")).toString(), QStringLiteral("hid-xpad"));
+        QCOMPARE(pads[0].toObject().value(QLatin1String("level")).toInt(), 20);
+        QCOMPARE(pads[1].toObject().value(QLatin1String("name")).toString(), QStringLiteral("Wireless Controller"));
+        QCOMPARE(pads[1].toObject().value(QLatin1String("level")).toInt(), 65);
+        QCOMPARE(pads[1].toObject().value(QLatin1String("status")).toString(), QStringLiteral("Discharging"));
+        QVERIFY(client.state().value(QLatin1String("gamepads")).isArray());
+
+        // A second front end leaves the socket to the first.
+        FrontControl other(QStringLiteral("window"));
+        QVERIFY(!other.listen(&err));
+        QVERIFY(err.contains(QLatin1String("another")));
     }
 
     // The library's sections (platforms split from "Windows / Linux"),
@@ -3288,7 +3401,7 @@ read v m <"$s"
 case "$1" in
 get-volume) if [ "$m" = 1 ]; then echo "Volume: $v [MUTED]"; else echo "Volume: $v"; fi ;;
 set-volume) n=${5%%%*}; d=${5#*%}
-    v=$(awk -v v="$v" -v n="$n" -v d="$d" -v l="$3" 'BEGIN { v += (d == "+" ? n : -n) / 100; if (v > l) v = l; if (v < 0) v = 0; printf "%.2f", v }')
+    v=$(awk -v v="$v" -v n="$n" -v d="$d" -v l="$3" 'BEGIN { if (d == "") v = n / 100; else v += (d == "+" ? n : -n) / 100; if (v > l) v = l; if (v < 0) v = 0; printf "%.2f", v }')
     echo "$v $m" >"$s" ;;
 set-mute) if [ "$3" = toggle ]; then m=$((1 - m)); else m=$3; fi; echo "$v $m" >"$s" ;;
 *) exit 1 ;;

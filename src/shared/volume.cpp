@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: EUPL-1.2
-#include "volume.h"
+#include "shared/volume.h"
 
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -131,6 +131,40 @@ bool Volume::step(const QString &what)
             enqueue({QStringLiteral("set-sink-volume"), kPaSink, QStringLiteral("%1%").arg(target)}, {}, true);
         });
     }
+    readBack();
+    Q_EMIT shown();
+    return true;
+}
+
+bool Volume::setLevel(int percent)
+{
+    if (m_tool == None)
+        return false;
+    percent = std::clamp(percent, 0, 100);
+    setState(percent, false);
+    if (m_tool == Wpctl) {
+        enqueue({QStringLiteral("set-volume"), QStringLiteral("-l"), QStringLiteral("1.0"), kWpSink,
+                 QStringLiteral("%1%").arg(percent)});
+        enqueue({QStringLiteral("set-mute"), kWpSink, QStringLiteral("0")});
+    } else {
+        enqueue({QStringLiteral("set-sink-mute"), kPaSink, QStringLiteral("0")});
+        enqueue({QStringLiteral("set-sink-volume"), kPaSink, QStringLiteral("%1%").arg(percent)});
+    }
+    readBack();
+    Q_EMIT shown();
+    return true;
+}
+
+bool Volume::setMuted(bool muted)
+{
+    if (m_tool == None)
+        return false;
+    setState(m_level, muted);
+    const QString on = muted ? QStringLiteral("1") : QStringLiteral("0");
+    if (m_tool == Wpctl)
+        enqueue({QStringLiteral("set-mute"), kWpSink, on});
+    else
+        enqueue({QStringLiteral("set-sink-mute"), kPaSink, on});
     readBack();
     Q_EMIT shown();
     return true;

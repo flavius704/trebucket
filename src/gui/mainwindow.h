@@ -33,6 +33,8 @@ class Game;
 class GameFilterProxy;
 class GameModel;
 class SessionManager;
+class FrontBridge;
+class GameKeys;
 struct SessionInfo;
 struct SyncReport;
 class SyncRunner;
@@ -84,6 +86,9 @@ private:
     const Game *currentGame() const;
     void updateDetails();
     void updateSessions();
+    // Takes requests from `trebucket serve` (Home Assistant): frontbridge.h.
+    void startBridge();
+    QString launchFromBridge(const QString &folder, const QString &version, const QString &profile, bool update);
     QMenu *discMenu(const SessionInfo &s, QWidget *parent);  // null: no discs to change
     void fillDiscMenu(const SessionInfo &s, QMenu *m);
     void onSessionEnded(const QString &folder, const QJsonObject &report);
@@ -124,6 +129,9 @@ private:
     QTableView *m_view = nullptr;
     DetailsPane *m_details = nullptr;
     SessionManager *m_sessions = nullptr;
+    FrontBridge *m_bridge = nullptr;
+    GameKeys *m_gameKeys = nullptr;
+    QJsonObject m_bridgeStarting;   // {folder, title, status, progress} while one starts
     QSplitter *m_splitter = nullptr;
     QLineEdit *m_filter = nullptr;
     QComboBox *m_quick = nullptr;

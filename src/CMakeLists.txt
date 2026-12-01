@@ -77,12 +77,14 @@ add_library(trebucket_cli STATIC
   $<IF:$<BOOL:${TREBUCKET_MCP}>,cli/mcp.cpp,cli/mcp_off.cpp>
   serve/http.cpp
   serve/serve.cpp
+  serve/servecontrol.cpp
   serve/serveremote.cpp
   remote/client.cpp
   remote/remote.cpp
   shared/sessionmanager.cpp
   shared/syncrunner.cpp
   shared/quitsignals.cpp
+  shared/frontcontrol.cpp
 )
 target_link_libraries(trebucket_cli PUBLIC trebucket_core Qt6::Network)
 if(TREBUCKET_SDL)
@@ -93,15 +95,22 @@ if(TREBUCKET_MCP)
 endif()
 
 # What the window and the kiosk share beyond that: cover/screenshot
-# listing (QtGui's QImageReader).
+# listing (QtGui's QImageReader), the volume and sound outputs, the keys
+# typed into a game, power through logind, and the control socket that
+# `trebucket serve` (and so Home Assistant) drives the front end through.
 if(TREBUCKET_GUI OR TREBUCKET_KIOSK)
   add_library(trebucket_front STATIC
     shared/images.cpp
     shared/remotejob.cpp
     shared/projectilejob.cpp
     shared/doclinks.cpp
+    shared/volume.cpp
+    shared/audiooutputs.cpp
+    shared/gamekeys.cpp
+    shared/power.cpp
+    shared/frontbridge.cpp
   )
-  target_link_libraries(trebucket_front PUBLIC trebucket_cli Qt6::Gui Qt6::Network)
+  target_link_libraries(trebucket_front PUBLIC trebucket_cli Qt6::Gui Qt6::Network Qt6::DBus)
 endif()
 
 # The kiosk: Qt Quick without Qt Quick Controls, so it needs QtQml and
@@ -109,7 +118,6 @@ endif()
 if(TREBUCKET_KIOSK)
   add_library(trebucket_kiosk STATIC
     kiosk/kiosk.cpp
-    kiosk/gamekeys.cpp
     kiosk/gamelist.cpp
     kiosk/gamefilter.cpp
     kiosk/kioskprefs.cpp
@@ -117,8 +125,6 @@ if(TREBUCKET_KIOSK)
     kiosk/activate.cpp
     kiosk/bluetooth.cpp
     kiosk/network.cpp
-    kiosk/audiooutputs.cpp
-    kiosk/volume.cpp
     kiosk/volumekeys.cpp
     kiosk/volumeoverlay.cpp
   )

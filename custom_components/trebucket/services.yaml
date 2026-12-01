@@ -1,0 +1,34 @@
+launch:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: trebucket
+    game:
+      required: true
+      example: mm7
+      selector:
+        text:
+    version:
+      selector:
+        text:
+    profile:
+      selector:
+        text:
+    update:
+      selector:
+        boolean:
+change_disc:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: trebucket
+    target:
+      required: true
+      example: next
+      selector:
+        text:
+    drive:
+      selector:
+        text:

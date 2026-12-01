@@ -226,9 +226,9 @@ QSet<QString> commandOptions(const QString &cmd)
         {QStringLiteral("import-dbgl"), {}},
         {QStringLiteral("config"), {QStringLiteral("reset"), QStringLiteral("use-existing"), QStringLiteral("replace"),
                                     QStringLiteral("delete")}},
-        {QStringLiteral("mcp"), {QStringLiteral("http"), QStringLiteral("listen"), QStringLiteral("new")}},
+        {QStringLiteral("mcp"), {QStringLiteral("http"), QStringLiteral("listen"), QStringLiteral("new"), QStringLiteral("ha")}},
         {QStringLiteral("serve"), {QStringLiteral("listen"), QStringLiteral("no-http"), QStringLiteral("no-sessions"),
-                                   QStringLiteral("quiet"), QStringLiteral("new"), QStringLiteral("delete")}},
+                                   QStringLiteral("quiet"), QStringLiteral("new"), QStringLiteral("delete"), QStringLiteral("ha")}},
         {QStringLiteral("kiosk"), {QStringLiteral("windowed")}},
         {QStringLiteral("sync"), {QStringLiteral("light"), QStringLiteral("use-local"), QStringLiteral("keep")}},
         {QStringLiteral("profile"), {QStringLiteral("id"), QStringLiteral("admin"), QStringLiteral("password-stdin"),
@@ -3771,6 +3771,9 @@ QJsonObject serveJson()
                        {QStringLiteral("http"), s.http},
                        {QStringLiteral("listen"), s.listen},
                        {QStringLiteral("hasKey"), !s.key.isEmpty()},
+                       {QStringLiteral("hasHaKey"), !s.haKey.isEmpty()},
+                       // Over mDNS (avahi-publish-service), while running.
+                       {QStringLiteral("announced"), st.info.value(QLatin1String("http")).toObject().value(QLatin1String("announced")).toBool()},
                        {QStringLiteral("trustedProxies"), QJsonArray::fromStringList(s.trustedProxies)},
                        {QStringLiteral("sessions"), s.sessions},
                        {QStringLiteral("tokenDays"), s.tokenDays},
@@ -3823,6 +3826,8 @@ int Cli::cmdServe()
     const QString sub = a.pos.value(0);
     if (sub != QLatin1String("key") && a.flag("new"))
         return usage(QStringLiteral("--new goes with: serve key --new"));
+    if (sub != QLatin1String("key") && a.flag("ha"))
+        return usage(QStringLiteral("--ha goes with: serve key --ha"));
     if (sub.isEmpty()) {
         if (json())
             return usage(QStringLiteral("serve runs until stopped; --json does not apply (see: serve status)"));
@@ -3958,9 +3963,24 @@ int Cli::cmdServe()
         return Ok;
     }
     if (sub == QLatin1String("key")) {
-        if (const int rc = needPos(1, 1, QStringLiteral("serve key [--new [--yes]]")))
+        if (const int rc = needPos(1, 1, QStringLiteral("serve key [--ha] [--new [--yes] | --delete]")))
             return rc;
-        QString key = serveKey();
+        const bool ha = a.flag("ha");
+        if (a.flag("delete")) {
+            if (a.flag("new"))
+                return usage(QStringLiteral("--new and --delete contradict each other"));
+            if (!ha)
+                return usage(QStringLiteral("only the Home Assistant key (--ha) is deleted this way"));
+            if (!dryRun())
+                setServeSetting(QStringLiteral("haKey"), QVariant());
+            if (json())
+                print(QJsonObject{{QStringLiteral("deleted"), true}});
+            else
+                outLine(dryRun() ? QStringLiteral("would delete the Home Assistant key")
+                                 : QStringLiteral("deleted the Home Assistant key"));
+            return Ok;
+        }
+        QString key = ha ? serveSettings().haKey : serveKey();
         const bool had = !key.isEmpty();
         if (a.flag("new")) {
             if (had && !a.flag("yes"))
@@ -3969,17 +3989,23 @@ int Cli::cmdServe()
                 outLine(QStringLiteral("would generate a new key"));
                 return Ok;
             }
-            key = generateServeKey();
-            // The key the window's MCP server kept in the (maybe shared)
-            // config folder is replaced: no copy of a secret left behind.
-            if (setting(QStringLiteral("mcp/key")).isValid())
-                setSetting(QStringLiteral("mcp/key"), QVariant());
+            if (ha) {
+                key = generateServeHaKey();
+            } else {
+                key = generateServeKey();
+                // The key the window's MCP server kept in the (maybe shared)
+                // config folder is replaced: no copy of a secret left behind.
+                if (setting(QStringLiteral("mcp/key")).isValid())
+                    setSetting(QStringLiteral("mcp/key"), QVariant());
+            }
         } else if (!had) {
-            return fail(NotFound, QStringLiteral("no_key"), QStringLiteral("no serve key yet; create one with --new"));
+            return fail(NotFound, QStringLiteral("no_key"),
+                        ha ? QStringLiteral("no Home Assistant key yet; create one with: serve key --ha --new")
+                           : QStringLiteral("no serve key yet; create one with --new"));
         }
         if (json())
             print(QJsonObject{{QStringLiteral("key"), key}, {QStringLiteral("new"), a.flag("new")},
-                              {QStringLiteral("listen"), serveListen()}});
+                              {QStringLiteral("ha"), ha}, {QStringLiteral("listen"), serveListen()}});
         else
             outLine(key);
         return Ok;

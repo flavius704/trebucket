@@ -13,11 +13,13 @@
 #include <memory>
 
 class QFileSystemWatcher;
+class QProcess;
 class QTimer;
 
 namespace tb {
 
 class FileLock;
+class FrontClient;
 class Game;
 class HttpServer;
 class McpServer;
@@ -59,8 +61,15 @@ private:
         QString profile;   // empty with the key
         QString name;
         bool viaToken = false;
+        bool ha = false;   // the Home Assistant key: control and reading only
     };
     void applySettings();
+    // mDNS: `avahi-publish-service` (when installed) announces
+    // _trebucket._tcp while HTTP listens beyond this machine, for Home
+    // Assistant to find. Port 0: none.
+    void announce(quint16 port);
+    QProcess *m_announce = nullptr;
+    quint16 m_announced = 0;
     void rewatch();
     void trySessions();
     void writeStatus();
@@ -75,6 +84,27 @@ private:
     // serveremote.cpp: the remote client's routes (false: not one of them).
     bool handleRemote(const HttpRequest &req, const Principal &who, const QString &rest,
                       const std::function<void(const HttpResponse &)> &respond);
+    // servecontrol.cpp: /api/v1/control, the front end in use (the kiosk
+    // or the window) through frontcontrol.h, for Home Assistant.
+    bool handleControl(const HttpRequest &req, const Principal &who, const QString &rest,
+                       const std::function<void(const HttpResponse &)> &respond);
+    void startControl();
+    void controlEvent(const QJsonObject &event);
+    QJsonObject controlState() const;
+    void answerPolls();
+    struct ControlEvent {
+        qint64 seq = 0;
+        QJsonObject event;
+    };
+    struct Poll {
+        qint64 after = 0;
+        std::function<void(const HttpResponse &)> respond;
+        QTimer *timer = nullptr;
+    };
+    FrontClient *m_front = nullptr;
+    QList<ControlEvent> m_events;            // the latest ones
+    qint64 m_seq = 0;
+    QList<std::shared_ptr<Poll>> m_polls;
     qint64 bodyLimit(const HttpRequest &req);
     // What a client may download of a game (cover and every version's
     // files), by mirror path; recomputed when a client lists the files, and

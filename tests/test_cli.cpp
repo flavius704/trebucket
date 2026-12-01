@@ -12,6 +12,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QThread>
 #include <QMessageAuthenticationCode>
 #include <QProcess>
 #include <QScopeGuard>
@@ -28,6 +31,7 @@
 #include <archive.h>
 #include <archive_entry.h>
 #include <csignal>
+#include <atomic>
 #include <functional>
 
 namespace {
@@ -91,6 +95,65 @@ bool write7z(const QString &path, const QList<Entry7z> &entries)
 }
 
 } // namespace
+
+
+// A front end as frontcontrol.h has it, on a thread of its own (the test's
+// HTTP calls block): the state to subscribers, every request echoed back and
+// published to them as {"event": "asked", "request"}.
+class FakeFront : public QThread {
+public:
+    explicit FakeFront(const QString &path) : m_path(path) {}
+    ~FakeFront() override
+    {
+        quit();
+        wait();
+    }
+    std::atomic<bool> listening{false};
+
+protected:
+    void run() override
+    {
+        QLocalServer server;
+        QLocalServer::removeServer(m_path);
+        if (!server.listen(m_path))
+            return;
+        QList<QLocalSocket *> subs;
+        const auto line = [](QLocalSocket *s, const QJsonObject &o) {
+            s->write(QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n');
+            s->flush();
+        };
+        QObject::connect(&server, &QLocalServer::newConnection, [&] {
+            while (QLocalSocket *s = server.nextPendingConnection()) {
+                QObject::connect(s, &QLocalSocket::readyRead, s, [&, s] {
+                    if (!s->canReadLine())
+                        return;
+                    const QJsonObject req = QJsonDocument::fromJson(s->readLine()).object();
+                    if (req.value(QLatin1String("cmd")).toString() == QLatin1String("subscribe")) {
+                        line(s, {{QStringLiteral("event"), QStringLiteral("state")},
+                                 {QStringLiteral("state"), QJsonObject{{QStringLiteral("front"), QStringLiteral("kiosk")},
+                                                                       {QStringLiteral("profile"), QStringLiteral("sam")}}}});
+                        subs.append(s);
+                        return;
+                    }
+                    if (req.value(QLatin1String("cmd")).toString() == QLatin1String("power")) {
+                        line(s, {{QStringLiteral("error"), QStringLiteral("game_running")},
+                                 {QStringLiteral("message"), QStringLiteral("a game is running")}});
+                    } else {
+                        line(s, {{QStringLiteral("ok"), true}, {QStringLiteral("request"), req}});
+                        for (QLocalSocket *sub : std::as_const(subs))
+                            line(sub, {{QStringLiteral("event"), QStringLiteral("asked")}, {QStringLiteral("request"), req}});
+                    }
+                    s->disconnectFromServer();
+                });
+            }
+        });
+        listening = true;
+        exec();
+    }
+
+private:
+    QString m_path;
+};
 
 class TestCli : public QObject {
     Q_OBJECT
@@ -2598,6 +2661,50 @@ private Q_SLOTS:
         QCOMPARE(run({QStringLiteral("remove"), QStringLiteral("mcpw")}).rc, 0);
     }
 
+    // serve announces itself over mDNS (avahi-publish-service, here a fake
+    // one first on PATH) while it listens beyond this machine, and the
+    // announcement goes with it.
+    void serveAnnounce()
+    {
+        const QString bin = m_tmp.filePath(QStringLiteral("announce-bin"));
+        const QString log = m_tmp.filePath(QStringLiteral("announce.log"));
+        QDir().mkpath(bin);
+        {
+            QFile f(bin + QStringLiteral("/avahi-publish-service"));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("#!/bin/sh\n"
+                    "echo \"$*\" >> \"$ANNOUNCE_LOG\"\n"
+                    "trap 'echo bye >> \"$ANNOUNCE_LOG\"; exit 0' TERM\n"
+                    "while :; do sleep 0.1; done\n");
+            f.close();
+            f.setPermissions(f.permissions() | QFile::ExeOwner);
+        }
+        quint16 port = 0;
+        {
+            QTcpServer probe;
+            QVERIFY(probe.listen(QHostAddress::AnyIPv4, 0));
+            port = probe.serverPort();
+        }
+        const QHash<QString, QString> env{
+            {QStringLiteral("PATH"), bin + QLatin1Char(':') + qEnvironmentVariable("PATH")},
+            {QStringLiteral("ANNOUNCE_LOG"), log}};
+        QProcess server;
+        server.setProcessEnvironment(testEnv(env));
+        server.start(QStringLiteral(TREBUCKET_BIN), {QStringLiteral("serve"), QStringLiteral("--listen"),
+                                                      QStringLiteral("0.0.0.0:%1").arg(port), QStringLiteral("--quiet"),
+                                                      QStringLiteral("--no-sessions")});
+        QVERIFY(server.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT(readFile(log).contains("_trebucket._tcp"), 10000);
+        const QByteArray line = readFile(log);
+        QVERIFY2(line.contains(" _trebucket._tcp " + QByteArray::number(port) + " version="), line.constData());
+        QVERIFY(line.contains("path=/api/v1"));
+        QTRY_VERIFY(run({QStringLiteral("serve"), QStringLiteral("status"), QStringLiteral("--json")}, {}, 30000, env)
+                        .obj().value(QLatin1String("announced")).toBool());
+        QCOMPARE(run({QStringLiteral("serve"), QStringLiteral("stop")}, {}, 30000, env).rc, 0);
+        QVERIFY(server.waitForFinished(10000));
+        QTRY_VERIFY_WITH_TIMEOUT(readFile(log).contains("bye"), 5000);
+    }
+
     void serve()
     {
         // MCP over HTTP moved to `serve`.
@@ -2812,6 +2919,84 @@ private Q_SLOTS:
         QVERIFY(key != old);
         QVERIFY(waitFor([&] { return http("GET", "/api/v1/me", {bearer(key)}).status == 200; }));
         QCOMPARE(http("GET", "/api/v1/me", {bearer(old)}).status, 401);
+
+        // The Home Assistant key: the library, the sessions and control.
+        r = run({QStringLiteral("serve"), QStringLiteral("key"), QStringLiteral("--ha"), QStringLiteral("--new"), QStringLiteral("--json")});
+        QVERIFY2(r.rc == 0, (r.out + r.err).constData());
+        const QByteArray haKey = r.obj().value(QLatin1String("key")).toString().toLatin1();
+        QVERIFY(haKey.startsWith("tbh_"));
+        QVERIFY(haKey != key);
+        QCOMPARE(run({QStringLiteral("serve"), QStringLiteral("key"), QStringLiteral("--ha"), QStringLiteral("--new")}).rc, 2);
+        QCOMPARE(run({QStringLiteral("serve"), QStringLiteral("status"), QStringLiteral("--ha")}).rc, 2);
+        QVERIFY(waitFor([&] { return http("GET", "/api/v1/me", {bearer(haKey)}).status == 200; }));
+        QCOMPARE(http("GET", "/api/v1/me", {bearer(haKey)}).obj().value(QLatin1String("via")).toString(), QStringLiteral("ha"));
+        res = http("GET", "/api/v1/library", {bearer(haKey)});
+        QCOMPARE(res.status, 200);
+        QVERIFY(!res.obj().value(QLatin1String("games")).toArray().isEmpty());
+        QCOMPARE(http("GET", "/api/v1/games/srv", {bearer(haKey)}).status, 200);
+        QCOMPARE(http("GET", "/api/v1/games/srv/cover", {bearer(haKey)}).status, 200);
+        QCOMPARE(http("POST", "/api/v1/games/srv/launch", {bearer(haKey)}).status, 403);
+        QCOMPARE(http("POST", "/mcp", {bearer(haKey)}, "{}").status, 403);
+        QCOMPARE(http("GET", "/api/v1/games/srv/files", {bearer(haKey)}).status, 403);
+        // No front end: the state says so, requests are refused.
+        res = http("GET", "/api/v1/control/state", {bearer(haKey)});
+        QCOMPARE(res.status, 200);
+        QVERIFY(res.obj().value(QLatin1String("frontend")).isNull());
+        QVERIFY(res.obj().value(QLatin1String("sessions")).isArray());
+        res = http("POST", "/api/v1/control/stop", {bearer(haKey)}, "{}");
+        QCOMPARE(res.status, 409);
+        QCOMPARE(res.obj().value(QLatin1String("error")).toObject().value(QLatin1String("code")).toString(), QStringLiteral("no_frontend"));
+        QCOMPARE(http("POST", "/api/v1/control/launch", {bearer(haKey)}, "{}").status, 400);
+        QCOMPARE(http("POST", "/api/v1/control/launch", {bearer(haKey)}, R"({"game":"nope"})").status, 404);
+        QCOMPARE(http("POST", "/api/v1/control/explode", {bearer(haKey)}, "{}").status, 404);
+        QCOMPARE(http("GET", "/api/v1/control/launch", {bearer(haKey)}).status, 405);
+        res = http("GET", "/api/v1/control/events", {bearer(haKey)});
+        QCOMPARE(res.obj().value(QLatin1String("reset")).toBool(), true);
+        const qint64 seq0 = res.obj().value(QLatin1String("seq")).toInteger();
+        res = http("GET", "/api/v1/control/stats", {bearer(haKey)});
+        QCOMPARE(res.status, 200);
+        QVERIFY(res.obj().contains(QLatin1String("playSeconds")));
+        QCOMPARE(http("GET", "/api/v1/control/stats?profile=nobody", {bearer(haKey)}).status, 404);
+        {
+            // A front end: serve subscribes within a few seconds.
+            FakeFront front(m_tmp.filePath(QStringLiteral("XDG_RUNTIME_DIR/trebucket/front.sock")));
+            front.start();
+            QVERIFY(waitFor([&] { return front.listening.load(); }));
+            QVERIFY(waitFor([&] {
+                return http("GET", "/api/v1/control/state", {bearer(haKey)}).obj().value(QLatin1String("frontend")).toObject()
+                           .value(QLatin1String("front")).toString() == QLatin1String("kiosk");
+            }));
+            res = http("POST", "/api/v1/control/launch", {bearer(haKey)}, R"({"game":"srv","profile":"sam","folder":"/etc"})");
+            QVERIFY2(res.status == 200, res.body.constData());
+            const QJsonObject asked = res.obj().value(QLatin1String("request")).toObject();
+            QCOMPARE(asked.value(QLatin1String("cmd")).toString(), QStringLiteral("launch"));
+            QCOMPARE(asked.value(QLatin1String("folder")).toString(), game("srv"));   // the game's, not the body's
+            QCOMPARE(asked.value(QLatin1String("profile")).toString(), QStringLiteral("sam"));
+            res = http("POST", "/api/v1/control/power", {bearer(key)}, R"({"action":"reboot"})");
+            QCOMPARE(res.status, 409);
+            QCOMPARE(res.obj().value(QLatin1String("error")).toObject().value(QLatin1String("code")).toString(), QStringLiteral("game_running"));
+            // The events since seq0: the front end's state, what it was asked.
+            res = http("GET", "/api/v1/control/events?wait=5&after=" + QByteArray::number(seq0), {bearer(haKey)});
+            QCOMPARE(res.status, 200);
+            QStringList kinds;
+            for (const QJsonValue &e : res.obj().value(QLatin1String("events")).toArray())
+                kinds << e.toObject().value(QLatin1String("event")).toObject().value(QLatin1String("event")).toString();
+            QVERIFY2(kinds.contains(QLatin1String("state")) && kinds.contains(QLatin1String("asked")), qPrintable(kinds.join(',')));
+            // Nothing new: the poll waits, then answers empty.
+            const qint64 seq1 = res.obj().value(QLatin1String("seq")).toInteger();
+            QElapsedTimer t;
+            t.start();
+            res = http("GET", "/api/v1/control/events?wait=1&after=" + QByteArray::number(seq1), {bearer(haKey)});
+            QVERIFY(t.elapsed() >= 900);
+            QVERIFY(res.obj().value(QLatin1String("events")).toArray().isEmpty());
+        }
+        // The front end gone: serve says so.
+        QVERIFY(waitFor([&] {
+            return http("GET", "/api/v1/control/state", {bearer(haKey)}).obj().value(QLatin1String("frontend")).isNull();
+        }));
+        r = run({QStringLiteral("serve"), QStringLiteral("key"), QStringLiteral("--ha"), QStringLiteral("--delete")});
+        QCOMPARE(r.rc, 0);
+        QVERIFY(waitFor([&] { return http("GET", "/api/v1/me", {bearer(haKey)}).status == 401; }));
 
         QJsonObject st = status();
         QCOMPARE(st.value(QLatin1String("running")).toBool(), true);

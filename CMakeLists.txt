@@ -25,7 +25,8 @@ option(TREBUCKET_TESTS "Build tests" ON)
 # QLocalServer/QLocalSocket (GUI <-> CLI launch hand-off) live in QtNetwork.
 set(TREBUCKET_QT_COMPONENTS Core Network)
 if(TREBUCKET_GUI OR TREBUCKET_KIOSK)
-  list(APPEND TREBUCKET_QT_COMPONENTS Gui)
+  # DBus: power through logind, for the window and the kiosk (shared/power.h).
+  list(APPEND TREBUCKET_QT_COMPONENTS Gui DBus)
 endif()
 if(TREBUCKET_GUI)
   list(APPEND TREBUCKET_QT_COMPONENTS Widgets)

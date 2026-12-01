@@ -15,12 +15,14 @@
 #include "bluetooth.h"
 #include "network.h"
 #include "gamefilter.h"
-#include "gamekeys.h"
+#include "shared/gamekeys.h"
 #include "gamelist.h"
 #include "kioskprefs.h"
 #include "padinput.h"
-#include "audiooutputs.h"
-#include "volume.h"
+#include "shared/audiooutputs.h"
+#include "shared/volume.h"
+#include "shared/power.h"
+#include "shared/frontbridge.h"
 #include "volumekeys.h"
 #include "volumeoverlay.h"
 #include "shared/doclinks.h"
@@ -34,6 +36,7 @@
 #include "sdlpad.h"
 #endif
 
+#include <QKeyEvent>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -85,6 +88,8 @@ Kiosk::Kiosk(QObject *parent) : QObject(parent)
     m_pad = new PadInput(this);
     connect(m_pad, &PadInput::homePressed, this, &Kiosk::onHome);
     m_volume = new Volume(this);
+    m_powerCtl = new Power(this);
+    connect(m_powerCtl, &Power::changed, this, &Kiosk::powerActionsChanged);
     m_audio = new AudioOutputs(this);
     // The volume is the default output's: another default, another level.
     connect(m_audio, &AudioOutputs::changed, m_volume, &Volume::refresh);
@@ -327,39 +332,7 @@ QString Kiosk::removeProfile(const QString &id)
     return {};
 }
 
-namespace {
-
-QDBusMessage login1Call(const QString &method)
-{
-    return QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.login1"), QStringLiteral("/org/freedesktop/login1"),
-                                          QStringLiteral("org.freedesktop.login1.Manager"), method);
-}
-
-} // namespace
-
-// What logind (or elogind) allows, asked once: "yes", or "challenge" when
-// polkit would ask, which nobody can answer at a TV, so only "yes" counts.
-void Kiosk::queryPower()
-{
-    QDBusConnection bus = QDBusConnection::systemBus();
-    if (!bus.isConnected())
-        return;
-    const QList<QPair<QString, QString>> asks = {{QStringLiteral("suspend"), QStringLiteral("CanSuspend")},
-                                                 {QStringLiteral("reboot"), QStringLiteral("CanReboot")},
-                                                 {QStringLiteral("poweroff"), QStringLiteral("CanPowerOff")}};
-    for (const auto &[action, method] : asks) {
-        auto *w = new QDBusPendingCallWatcher(bus.asyncCall(login1Call(method), 2000), this);
-        connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, action] {
-            w->deleteLater();
-            const QDBusPendingReply<QString> r = *w;
-            const bool can = !r.isError() && r.value() == QLatin1String("yes");
-            if (m_power.value(action).toBool() != can || !m_power.contains(action)) {
-                m_power.insert(action, can);
-                Q_EMIT powerActionsChanged();
-            }
-        });
-    }
-}
+QVariantMap Kiosk::powerActions() const { return m_powerCtl->actions(); }
 
 bool Kiosk::codeExecutionAllowed() const { return tb::codeExecutionAllowed(); }
 
@@ -481,22 +454,15 @@ void Kiosk::projectileCancel() { projectileJob()->cancel(); }
 
 void Kiosk::power(const QString &action)
 {
-    static const QMap<QString, QString> methods = {{QStringLiteral("suspend"), QStringLiteral("Suspend")},
-                                                   {QStringLiteral("reboot"), QStringLiteral("Reboot")},
-                                                   {QStringLiteral("poweroff"), QStringLiteral("PowerOff")}};
-    if (!methods.contains(action))
+    if (!Power::isAction(action))
         return;
     if (!m_sessions->sessions().isEmpty() || !m_starting.isEmpty()) {
         Q_EMIT notify(tr("A game is running: stop it first"), true);
         return;
     }
-    QDBusMessage call = login1Call(methods.value(action));
-    call << false;   // not interactive: no polkit prompt at a TV
-    auto *w = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(call, 10000), this);
-    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w] {
-        w->deleteLater();
-        if (w->isError())
-            Q_EMIT notify(tr("The system refused: %1").arg(w->error().message()), true);
+    m_powerCtl->run(action, [this](const QString &e) {
+        if (!e.isEmpty())
+            Q_EMIT notify(tr("The system refused: %1").arg(e), true);
     });
 }
 
@@ -523,13 +489,14 @@ bool Kiosk::init(QString *err, QString *listenErr)
     QString e;
     if (!m_sessions->listen(&e) && listenErr)
         *listenErr = e;
+    startBridge();
     SessionManager::pruneKeptBuilds();
     m_configDir = configDir();
     setOffline(localCopyEnabled() && configDirOffline(), 0);
     m_sync = new SyncRunner(this);
     connect(m_sync, &SyncRunner::finished, this, &Kiosk::syncFinished);
     m_sync->start();
-    queryPower();
+    m_powerCtl->query();
     m_volume->refresh();
     m_audio->start();
     // `trebucket kiosk volume up|down|mute` (for a key binding of the
@@ -561,6 +528,60 @@ bool Kiosk::init(QString *err, QString *listenErr)
         return true;
     });
     return true;
+}
+
+// `trebucket serve` (Home Assistant) asks for launches, keys, the volume
+// and so on through frontbridge.h.
+void Kiosk::startBridge()
+{
+    FrontBridge::Parts parts;
+    parts.kind = QStringLiteral("kiosk");
+    parts.sessions = m_sessions;
+    parts.volume = m_volume;
+    parts.audio = m_audio;
+    parts.power = m_powerCtl;
+    parts.gameKeys = m_gameKeys;
+    parts.launch = [this](const QString &folder, const QString &version, const QString &profile, bool update) {
+        return launchFor(folder, version, update, profile);
+    };
+    parts.stop = [this](const QString &folder) {
+        stop(folder);
+        return QString();
+    };
+    parts.profile = [this] { return m_profile; };
+    parts.pickProfile = [this](const QString &id) {
+        if (!m_starting.isEmpty() || !m_sessions->sessions().isEmpty())
+            return tr("a game is running: stop it first");
+        pickProfile(id);
+        return QString();
+    };
+    parts.uiInFront = [this] {
+        return m_sessions->sessions().isEmpty() || (m_window && m_window->isActive());
+    };
+    parts.uiKey = [this](int key) {
+        if (!m_window)
+            return;
+        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+        QGuiApplication::sendEvent(m_window, &press);
+        QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+        QGuiApplication::sendEvent(m_window, &release);
+    };
+    parts.home = [this] { onHome(); };
+    parts.starting = [this]() -> QJsonObject {
+        if (m_starting.isEmpty())
+            return {};
+        return {{QStringLiteral("folder"), m_starting},
+                {QStringLiteral("title"), startingTitle()},
+                {QStringLiteral("status"), m_status},
+                {QStringLiteral("progress"), m_progress}};
+    };
+    m_bridge = new FrontBridge(std::move(parts), this);
+    connect(this, &Kiosk::startingChanged, m_bridge, &FrontBridge::changed);
+    connect(this, &Kiosk::statusChanged, m_bridge, &FrontBridge::changed);
+    connect(this, &Kiosk::profilesChanged, m_bridge, &FrontBridge::changed);
+    QString e;
+    if (!m_bridge->listen(&e))
+        std::fprintf(stderr, "trebucket: kiosk: no requests from trebucket serve here: %s\n", qPrintable(e));
 }
 
 void Kiosk::syncFinished(const SyncReport &r)
@@ -612,6 +633,8 @@ bool Kiosk::show(QQmlApplicationEngine *engine, bool windowed, QString *err)
     // Mapped keys go to whatever has the focus: none while the kiosk has it.
     if (m_window)
         connect(m_window, &QWindow::activeChanged, this, [this] {
+            if (m_bridge)
+                m_bridge->changed();
             pausePadMapping(m_window->isActive());
             // Back from a game: without pactl nothing reports what changed.
             if (m_window->isActive() && m_audio->tool() == AudioOutputs::PwDump)
@@ -1057,10 +1080,17 @@ void Kiosk::startPlaying(const QString &folder, const QString &version)
 
 void Kiosk::launch(const QString &folder, const QString &version, bool update)
 {
-    if (!m_starting.isEmpty()) {
-        Q_EMIT notify(tr("%1 is still starting").arg(startingTitle()), false);
-        return;
-    }
+    if (const QString why = launchFor(folder, version, update, QString()); !why.isEmpty())
+        Q_EMIT notify(why, m_starting.isEmpty());
+}
+
+QString Kiosk::launchFor(const QString &folder, const QString &version, bool update, const QString &profile)
+{
+    if (!m_starting.isEmpty())
+        return tr("%1 is still starting").arg(startingTitle());
+    for (const SessionInfo &s : m_sessions->sessions())
+        if (s.gameFolder == folder)
+            return tr("%1 is running already").arg(s.title.isEmpty() ? QFileInfo(folder).fileName() : s.title);
     QString err;
     const QStringList players = m_playersFor == folder ? m_players : QStringList();
     m_playersFor.clear();
@@ -1068,12 +1098,11 @@ void Kiosk::launch(const QString &folder, const QString &version, bool update)
     // The chosen output again, if something took the default (forceSink);
     // the game's sound follows the default when it moves.
     m_audio->refresh();
-    if (!m_sessions->launch(folder, version, &err, nullptr, QString(), update, players)) {
-        Q_EMIT notify(err, true);
-        return;
-    }
+    if (!m_sessions->launch(folder, version, &err, nullptr, profile, update, players))
+        return err;
     setStarting(folder);
     setStatus(QString(), -1);
+    return QString();
 }
 
 void Kiosk::stop(const QString &folder)

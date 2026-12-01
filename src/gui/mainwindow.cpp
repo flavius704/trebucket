@@ -8,6 +8,11 @@
 #include "remotedialog.h"
 #include "screenshotgallery.h"
 #include "shared/sessionmanager.h"
+#include "shared/audiooutputs.h"
+#include "shared/frontbridge.h"
+#include "shared/gamekeys.h"
+#include "shared/power.h"
+#include "shared/volume.h"
 #include "settingsdialog.h"
 #include "whoplaysdialog.h"
 
@@ -236,6 +241,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     connect(m_sessions, &SessionManager::sessionsChanged, this, &MainWindow::updateSessions);
     connect(m_sessions, &SessionManager::sessionEnded, this, &MainWindow::onSessionEnded);
     connect(m_sessions, &SessionManager::sessionEvent, this, &MainWindow::onSessionEvent);
+    startBridge();
     connect(m_sessions, &SessionManager::discChanged, this, [this](const QString &folder, bool ok, const QString &msg) {
         const Game *g = m_model->gameAt(m_model->rowOf(folder));
         const QString name = g ? g->title() : folder;
@@ -449,6 +455,98 @@ void MainWindow::startSession(const QString &folder, const QString &version, boo
     }
     statusBar()->showMessage(tr("Starting %1…").arg(g ? g->title() : folder), 5000);
     updateSessions();
+}
+
+void MainWindow::startBridge()
+{
+    m_gameKeys = new GameKeys(this);
+    connect(m_sessions, &SessionManager::sessionsChanged, m_gameKeys, [this] { m_gameKeys->setSessions(m_sessions->sessions()); });
+    // What is starting, for Home Assistant's progress.
+    connect(m_sessions, &SessionManager::sessionEvent, this, [this](const QString &folder, const QJsonObject &ev) {
+        const QString kind = ev.value(QLatin1String("event")).toString();
+        if (kind == QLatin1String("status") || kind == QLatin1String("progress")) {
+            if (m_bridgeStarting.value(QLatin1String("folder")).toString() != folder) {
+                const Game *g = m_model->gameAt(m_model->rowOf(folder));
+                m_bridgeStarting = {{QStringLiteral("folder"), folder},
+                                    {QStringLiteral("title"), g ? g->title() : QFileInfo(folder).fileName()},
+                                    {QStringLiteral("status"), QString()},
+                                    {QStringLiteral("progress"), -1}};
+            }
+            if (kind == QLatin1String("status")) {
+                m_bridgeStarting.insert(QStringLiteral("status"), ev.value(QLatin1String("message")).toString());
+                m_bridgeStarting.insert(QStringLiteral("progress"), -1);
+            } else {
+                const double total = ev.value(QLatin1String("total")).toDouble();
+                m_bridgeStarting.insert(QStringLiteral("progress"),
+                                        total > 0 ? ev.value(QLatin1String("done")).toDouble() / total : -1);
+            }
+        } else if ((kind == QLatin1String("running") || kind == QLatin1String("ended"))
+                   && m_bridgeStarting.value(QLatin1String("folder")).toString() == folder) {
+            m_bridgeStarting = QJsonObject();
+        }
+    });
+    auto *volume = new Volume(this);
+    auto *audio = new AudioOutputs(this);
+    connect(audio, &AudioOutputs::changed, volume, &Volume::refresh);
+    auto *power = new Power(this);
+
+    FrontBridge::Parts parts;
+    parts.kind = QStringLiteral("window");
+    parts.sessions = m_sessions;
+    parts.volume = volume;
+    parts.audio = audio;
+    parts.power = power;
+    parts.gameKeys = m_gameKeys;
+    parts.launch = [this](const QString &folder, const QString &version, const QString &profile, bool update) {
+        return launchFromBridge(folder, version, profile, update);
+    };
+    parts.stop = [this](const QString &folder) {
+        QString err;
+        return stopSession(folder, &err) ? QString() : err;
+    };
+    parts.profile = [] { return profileState().id; };
+    parts.pickProfile = [this](const QString &id) {
+        if (!m_sessions->sessions().isEmpty())
+            return tr("a game is running: stop it first");
+        switchProfile(id);
+        return QString();
+    };
+    // Buttons are typed to whatever has the focus (no uiKey).
+    parts.uiInFront = [this] { return m_sessions->sessions().isEmpty() || isActiveWindow(); };
+    parts.starting = [this] { return m_bridgeStarting; };
+    m_bridge = new FrontBridge(std::move(parts), this);
+    QString err;
+    if (!m_bridge->listen(&err)) {
+        qWarning("trebucket: no requests from trebucket serve here: %s", qPrintable(err));
+        return;
+    }
+    volume->refresh();
+    audio->start();
+    power->query();
+}
+
+QString MainWindow::launchFromBridge(const QString &folder, const QString &version, const QString &profile, bool update)
+{
+    const Game *g = m_model->gameAt(m_model->rowOf(folder));
+    if (!g)
+        return tr("%1 is not in the library").arg(folder);
+    if (g->missing || !g->loadError.isEmpty())
+        return g->missing ? tr("%1 is missing.").arg(folder) : g->loadError;
+    if (const auto s = m_sessions->sessionFor(folder))
+        return tr("%1 is already running").arg(s->title);
+    if (profile.isEmpty())
+        if (const ProfileState ps = profileState(); ps.needsPick() || !ps.error.isEmpty())
+            return ps.error.isEmpty() ? tr("nobody is picked to play here: give a profile") : ps.error;
+    QString err;
+    if (!m_sessions->launch(folder, version, &err, nullptr, profile, update))
+        return err;
+    statusBar()->showMessage(tr("Starting %1…").arg(g->title()), 5000);
+    m_bridgeStarting = {{QStringLiteral("folder"), folder},
+                        {QStringLiteral("title"), g->title()},
+                        {QStringLiteral("status"), QString()},
+                        {QStringLiteral("progress"), -1}};
+    updateSessions();
+    return QString();
 }
 
 void MainWindow::checkRemoteThenStart(const QString &folder, const QString &version)
