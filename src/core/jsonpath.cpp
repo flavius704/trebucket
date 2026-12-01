@@ -5,36 +5,33 @@
 
 namespace tb {
 
-static int findIndex(const QJsonArray &arr, const QString &seg)
+static int findId(const QJsonArray &arr, const QString &id)
 {
-    bool ok = false;
-    const int idx = seg.toInt(&ok);
-    if (ok && idx >= 0 && idx < arr.size())
-        return idx;
     for (int i = 0; i < arr.size(); ++i)
-        if (arr.at(i).isObject() && arr.at(i).toObject().value(QLatin1String("id")).toString() == seg)
+        if (arr.at(i).isObject() && arr.at(i).toObject().value(QLatin1String("id")).toString() == id)
             return i;
     return -1;
 }
 
-// The element segs[k] selects, as findIndex. An id with dots in it ("en-1.1")
-// was split into several segments, so when segs[k] alone selects nothing,
-// it and the segments after it are tried joined, shortest first. `used` is
-// how many segments the match took.
+// The element segs[k] selects. An id wins over an index: an id can be all
+// digits ("1") or have dots ("1.3", "en-1.1"), and a dotted id was split
+// into several segments. So segs[k] joined with the segments after it is
+// tried as an id first, longest first ("versions.1.3.source" is the version
+// "1.3", even when there is a version "1"); only then is segs[k] read as an
+// index. `used` is how many segments the match took.
 static int findElement(const QJsonArray &arr, const QStringList &segs, int k, int *used)
 {
-    *used = 1;
-    if (const int i = findIndex(arr, segs.at(k)); i >= 0)
-        return i;
-    QString id = segs.at(k);
-    for (int j = k + 1; j < segs.size(); ++j) {
-        id += QLatin1Char('.') + segs.at(j);
-        for (int i = 0; i < arr.size(); ++i)
-            if (arr.at(i).isObject() && arr.at(i).toObject().value(QLatin1String("id")).toString() == id) {
-                *used = j - k + 1;
-                return i;
-            }
+    for (int j = segs.size() - 1; j >= k; --j) {
+        if (const int i = findId(arr, segs.mid(k, j - k + 1).join(QLatin1Char('.'))); i >= 0) {
+            *used = j - k + 1;
+            return i;
+        }
     }
+    *used = 1;
+    bool ok = false;
+    const int idx = segs.at(k).toInt(&ok);
+    if (ok && idx >= 0 && idx < arr.size())
+        return idx;
     return -1;
 }
 

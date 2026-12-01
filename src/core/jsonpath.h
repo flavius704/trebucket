@@ -11,7 +11,8 @@ namespace tb {
 
 // Dot-separated paths into a JSON document. A segment selects an object key,
 // a numeric array index, or - in an array of objects - the element whose "id"
-// equals the segment ("versions.en.wine.binary").
+// equals the segment ("versions.en.wine.binary"). An id wins over an index,
+// and an id may have dots ("versions.1.3.label" is the version "1.3").
 std::optional<QJsonValue> jsonGet(const QJsonValue &root, const QString &path, QString *err = nullptr);
 // Sets (creating intermediate objects as needed). A null value with
 // remove=true deletes the key/element instead.

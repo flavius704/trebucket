@@ -1064,6 +1064,21 @@ private Q_SLOTS:
         QVERIFY(jsonSet(doc, QStringLiteral("versions.en-1.1"), QJsonValue(), &err, true));
         QCOMPARE(doc.value(QLatin1String("versions")).toArray().size(), 1);
         QVERIFY(!jsonGet(doc, QStringLiteral("versions.en-1.2.id")));
+
+        // Ids that are all digits or look like version numbers: an id wins
+        // over an index, and the longest dotted id over a shorter one.
+        doc = J(R"({"versions":[{"id":"1.0"},{"id":"1.1"},{"id":"1"},{"id":"1.3"},{"id":"0"}]})").toObject();
+        QCOMPARE(jsonGet(doc, QStringLiteral("versions.1.3.id"))->toString(), QStringLiteral("1.3"));
+        QCOMPARE(jsonGet(doc, QStringLiteral("versions.1.0.id"))->toString(), QStringLiteral("1.0"));
+        QCOMPARE(jsonGet(doc, QStringLiteral("versions.1.id"))->toString(), QStringLiteral("1"));
+        QCOMPARE(jsonGet(doc, QStringLiteral("versions.0.id"))->toString(), QStringLiteral("0"));
+        QCOMPARE(jsonGet(doc, QStringLiteral("versions.4.id"))->toString(), QStringLiteral("0"));   // no such id: an index
+        QVERIFY(jsonSet(doc, QStringLiteral("versions.1.3.source.sha256"), QStringLiteral("x"), &err));
+        const QJsonArray vs = doc.value(QLatin1String("versions")).toArray();
+        QCOMPARE(vs.at(3).toObject().value(QLatin1String("source")).toObject().value(QLatin1String("sha256")).toString(),
+                 QStringLiteral("x"));
+        QCOMPARE(vs.at(1).toObject().keys(), QStringList{QStringLiteral("id")});
+        QCOMPARE(vs.at(2).toObject().keys(), QStringList{QStringLiteral("id")});
     }
 
     void cliValue()

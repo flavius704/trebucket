@@ -1441,6 +1441,40 @@ private Q_SLOTS:
         QCOMPARE(run({QStringLiteral("remove"), QStringLiteral("shared")}).rc, 0);
     }
 
+    void verifyDottedIds()
+    {
+        // Version ids with dots or only digits: --store goes to the version
+        // with that id, not into another one through a dotted path.
+        QVERIFY(write7z(game("dotted/game.7z"), {{"x", "#!/bin/sh\n", 0755}, {"a.txt", "a"}}));
+        QVERIFY(write7z(game("dotted/demo.7z"), {{"x", "#!/bin/sh\n", 0755}, {"d.txt", "d"}}));
+        QVERIFY(writeFile(game("dotted/trebucket.json"), R"({"schema":1,"id":"dotted","title":"Dotted",
+            "versions":[
+              {"id":"1.0","runner":"native","executable":"./x","source":{"type":"archive","path":"demo.7z"}},
+              {"id":"1.1","runner":"native","executable":"./x","source":{"type":"layers","layers":[{"path":"demo.7z"}]}},
+              {"id":"1","runner":"native","executable":"./x","source":{"type":"archive","path":"demo.7z"}},
+              {"id":"1.3","runner":"native","executable":"./x","source":{"type":"layers","layers":[{"path":"game.7z"}]}}]})"));
+        QCOMPARE(run({QStringLiteral("add"), game("dotted")}).rc, 0);
+        Run r = run({QStringLiteral("verify"), QStringLiteral("dotted:1.3"), QStringLiteral("--store"), QStringLiteral("--json")});
+        QVERIFY2(r.rc == 0, (r.out + r.err).constData());
+        r = run({QStringLiteral("validate"), QStringLiteral("dotted")});
+        QVERIFY2(r.rc == 0, (r.out + r.err).constData());
+        const QJsonArray vs = QJsonDocument::fromJson(readFile(game("dotted/trebucket.json"))).object().value(QLatin1String("versions")).toArray();
+        const auto src = [&](int i) { return vs.at(i).toObject().value(QLatin1String("source")).toObject(); };
+        QCOMPARE(src(3).value(QLatin1String("layers")).toArray().at(0).toObject().value(QLatin1String("sha256")).toString().size(), 64);
+        for (int i = 0; i < 3; ++i)
+            QVERIFY2(!src(i).contains(QLatin1String("sha256")) && !src(i).value(QLatin1String("layers")).toArray().at(0).toObject().contains(QLatin1String("sha256")),
+                     qPrintable(QString::number(i)));
+
+        // The versions sharing demo.7z all get its hashes from one run.
+        r = run({QStringLiteral("verify"), QStringLiteral("dotted:1"), QStringLiteral("--store"), QStringLiteral("--json")});
+        QVERIFY2(r.rc == 0, (r.out + r.err).constData());
+        QCOMPARE(r.obj().value(QLatin1String("alsoStoredFor")).toArray(), (QJsonArray{QStringLiteral("1.0"), QStringLiteral("1.1")}));
+        QCOMPARE(run({QStringLiteral("validate"), QStringLiteral("dotted")}).rc, 0);
+        QCOMPARE(run({QStringLiteral("get"), QStringLiteral("dotted"), QStringLiteral("versions.1.source.sha256")}).out.trimmed(),
+                 run({QStringLiteral("get"), QStringLiteral("dotted"), QStringLiteral("versions.1.1.source.layers.0.sha256")}).out.trimmed());
+        QCOMPARE(run({QStringLiteral("remove"), QStringLiteral("dotted")}).rc, 0);
+    }
+
     void patchesMode()
     {
         // A text patch that changes one file and adds one, and a git binary

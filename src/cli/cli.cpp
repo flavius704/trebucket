@@ -2472,6 +2472,39 @@ int Cli::cmdVerifyAll()
     return failed == 0 ? Ok : Invalid;
 }
 
+// Sets key in the source of the version with this id, or in its layer
+// `layer` when the version is layered. The version is found by its id in the
+// file, never through a dotted path: an id can have dots or be all digits.
+static bool setSourceKey(QJsonObject &doc, const QString &versionId, bool layered, int layer, const QString &key,
+                         const QString &value, QString *err)
+{
+    QJsonArray vs = doc.value(QLatin1String("versions")).toArray();
+    const int vi = versionIndex(doc, versionId);
+    if (vi < 0) {
+        *err = QStringLiteral("version %1 is no longer in the file").arg(versionId);
+        return false;
+    }
+    QJsonObject ver = vs.at(vi).toObject();
+    QJsonObject src = ver.value(QLatin1String("source")).toObject();
+    if (layered) {
+        QJsonArray layers = src.value(QLatin1String("layers")).toArray();
+        if (layer < 0 || layer >= layers.size() || !layers.at(layer).isObject()) {
+            *err = QStringLiteral("version %1 no longer has a layer %2").arg(versionId).arg(layer);
+            return false;
+        }
+        QJsonObject l = layers.at(layer).toObject();
+        l.insert(key, value);
+        layers.replace(layer, l);
+        src.insert(QStringLiteral("layers"), layers);
+    } else {
+        src.insert(key, value);
+    }
+    ver.insert(QStringLiteral("source"), src);
+    vs.replace(vi, ver);
+    doc.insert(QStringLiteral("versions"), vs);
+    return true;
+}
+
 int Cli::cmdVerify()
 {
     if (a.flag("all"))
@@ -2507,13 +2540,13 @@ int Cli::cmdVerify()
         auto doc = readGameDoc(t.g.filePath(), &err);
         if (!doc)
             return fail(Error, QStringLiteral("read_failed"), err);
+        const QJsonObject original = *doc;
         for (const Check &c : checks) {
             if (!storeable(c))
                 continue;
-            const QString base = v.isLayered() ? QStringLiteral("versions.%1.source.layers.%2.").arg(v.id).arg(c.layer)
-                                               : QStringLiteral("versions.%1.source.").arg(v.id);
-            if ((c.archive && !jsonSet(*doc, base + QStringLiteral("sha256"), c.sha, &err))
-                || (c.extractor.isEmpty() && !jsonSet(*doc, base + QStringLiteral("contentHash"), c.content, &err)))
+            if ((c.archive && !setSourceKey(*doc, v.id, v.isLayered(), c.layer, QStringLiteral("sha256"), c.sha, &err))
+                || (c.extractor.isEmpty()
+                    && !setSourceKey(*doc, v.id, v.isLayered(), c.layer, QStringLiteral("contentHash"), c.content, &err)))
                 return fail(Error, QStringLiteral("error"), err);
             stored.insert(c.layer);
             // Other versions built from the same archive or folder get the
@@ -2531,13 +2564,10 @@ int Cli::cmdVerify()
                         || os[j].archive != src.archive)
                         continue;
                     const Layer &ol = ov.layers[j];
-                    const QString obase = ov.isLayered()
-                        ? QStringLiteral("versions.%1.source.layers.%2.").arg(ov.id).arg(j)
-                        : QStringLiteral("versions.%1.source.").arg(ov.id);
                     const QString oldSha = ol.sha256.toLower(), oldContent = ol.contentHash.toLower();
                     bool did = false;
                     if (c.archive && oldSha != c.sha && (oldSha.isEmpty() || oldSha == c.expected)) {
-                        if (!jsonSet(*doc, obase + QStringLiteral("sha256"), c.sha, &err))
+                        if (!setSourceKey(*doc, ov.id, ov.isLayered(), j, QStringLiteral("sha256"), c.sha, &err))
                             return fail(Error, QStringLiteral("error"), err);
                         did = true;
                     }
@@ -2546,7 +2576,7 @@ int Cli::cmdVerify()
                         && os[j].map.exclude == src.map.exclude;
                     if (sameMap && c.extractor.isEmpty() && oldContent != c.content
                         && (oldContent.isEmpty() || oldContent == c.expectedContent)) {
-                        if (!jsonSet(*doc, obase + QStringLiteral("contentHash"), c.content, &err))
+                        if (!setSourceKey(*doc, ov.id, ov.isLayered(), j, QStringLiteral("contentHash"), c.content, &err))
                             return fail(Error, QStringLiteral("error"), err);
                         did = true;
                     }
@@ -2555,6 +2585,28 @@ int Cli::cmdVerify()
                 }
             }
         }
+        // Like set: nothing is written that would make the file invalid.
+        // Errors the file already had are not this run's doing and do not
+        // block it; --force here means storing hashes that do not match,
+        // never saving a broken file.
+        ValidateOptions vo;
+        vo.otherIds = lib.ids(t.g.folder);
+        vo.checkFiles = false;
+        const auto errorsOf = [&](const QJsonObject &d) {
+            QStringList out;
+            for (const Issue &i : validateDocument(d, t.g.folder, vo))
+                if (i.level == Issue::Error)
+                    out << (i.path.isEmpty() ? i.message : i.path + QStringLiteral(": ") + i.message);
+            return out;
+        };
+        const QStringList before = errorsOf(original);
+        QStringList added;
+        for (const QString &e : errorsOf(*doc))
+            if (!before.contains(e))
+                added << e;
+        if (!added.isEmpty())
+            return fail(Invalid, QStringLiteral("validation_failed"),
+                        QStringLiteral("hashes not stored, the result would be invalid:\n  ") + added.join(QLatin1String("\n  ")));
         if (!atomicWrite(t.g.filePath(), toJson(*doc), &err))
             return fail(Error, QStringLiteral("write_failed"), err);
     }

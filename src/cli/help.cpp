@@ -175,7 +175,8 @@ while the game runs.
 
 Prints one field of trebucket.json (the whole file without a path). A path is
 dot-separated; in arrays of objects a segment matches the element's "id",
-otherwise it is an index: versions.en.wine.binary, links.0.url.
+otherwise it is an index: versions.en.wine.binary, links.0.url. An id wins
+over an index, and may have dots: versions.1.3.label is the version "1.3".
 Strings print raw; other values as JSON. Exit 3 ("no_field") if absent.
 
 --json: the value as a JSON document.
