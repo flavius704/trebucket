@@ -1040,13 +1040,15 @@ The language is in docs/projectile-syntax.md.
   --answer Q=Y    answer ask(Q) ahead of time, Y or N
   --file T=PATH   answer fask(T) ahead of time; for fdsc(T) PATH is a disc
                   image, or a CD drive (/dev/sr0) to rip; for fflp(T) a
-                  floppy image, or a floppy drive (/dev/fd0); also answers the
-                  prompt for a missing runner (innoextract, cdrdao)
+                  floppy image, or a floppy drive (/dev/fd0); for dask(T) the
+                  folder to copy in; also answers the prompt for a missing
+                  runner (innoextract, cdrdao)
   --events        JSON lines on stdout, answers as JSON lines on stdin:
                   {"event":"line","text","script"}, {"event":"progress","what",
                   "done","total"}, {"event":"ask","kind","text",...} answered
                   by {"answer":true}, {"event":"file","text"} answered by
-                  {"path":"..."} ("" cancels), {"event":"disc","text","drives":
+                  {"path":"..."} ("" cancels), {"event":"folder","text"} answered
+                  the same way, {"event":"disc","text","drives":
                   [{"device","name","note"}],"media"} answered by {"path":
                   "..."} (an image, or a device to rip; media is disc or
                   floppy), {"event":"end","report":{...}}
@@ -1060,7 +1062,7 @@ Exit codes: 0 finished, 1 failed or stopped by the script, 2 usage, 5 the
 script has errors, 6 needs an answer.
 
 JSON: inspect gives {"name","version","workdir","sha256","gets","hashes",
-"questions","filePrompts","runs","libs","discs","floppies","bundled",
+"questions","filePrompts","runs","libs","discs","floppies","folders","bundled",
 "bundles","script"} ("workdir" "" for a script that builds in a scratch
 folder; "bundles" is [{"name","pins","path","found","sha256","trusted",
 "files","reads","note"}], "name" "" for the main bundle, and a get the main

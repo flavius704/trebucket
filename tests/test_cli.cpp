@@ -2146,7 +2146,7 @@ private Q_SLOTS:
                                              "projectile(1, \"s\", \"1\");\nworkdir(\"stops\");\nstop(\"Enough.\");\n");
         r = run({QStringLiteral("projectile"), QStringLiteral("apply"), stops, QStringLiteral("--into"), games});
         QCOMPARE(r.rc, 1);
-        QVERIFY(r.out.contains("[projectile] Enough."));
+        QVERIFY(r.out.contains("Enough."));
     }
 
     void projectileEvents()

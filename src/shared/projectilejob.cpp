@@ -135,6 +135,8 @@ void ProjectileJob::handle(const QJsonObject &e)
                      e.value(QLatin1String("file")).toString());
     else if (ev == QLatin1String("file"))
         Q_EMIT fileAsked(e.value(QLatin1String("text")).toString());
+    else if (ev == QLatin1String("folder"))
+        Q_EMIT folderAsked(e.value(QLatin1String("text")).toString());
     else if (ev == QLatin1String("disc"))
         Q_EMIT discAsked(e.value(QLatin1String("text")).toString(), e.value(QLatin1String("drives")).toArray(),
                          e.value(QLatin1String("media")).toString(QStringLiteral("disc")));
@@ -231,6 +233,7 @@ QStringList projectileFacts(const QJsonObject &preview, const QString &collectio
     section(ProjectileJob::tr("Asks for files:"), list("filePrompts"));
     section(ProjectileJob::tr("Asks for discs (an image, or a drive to rip):"), list("discs"));
     section(ProjectileJob::tr("Asks for floppy disks (an image, or a drive to read):"), list("floppies"));
+    section(ProjectileJob::tr("Asks for folders to copy in, into:"), list("folders"));
     section(ProjectileJob::tr("Can run:"), list("runs"));
     section(ProjectileJob::tr("Installs libraries:"), list("libs"));
     section(ProjectileJob::tr("Bundled:"), list("bundled"));

@@ -2990,8 +2990,8 @@ private Q_SLOTS:
         key(Qt::Key_Down);
         key(Qt::Key_Return);
         QTRY_COMPARE(terminal->property("state_").toString(), QStringLiteral("ended"));
-        QVERIFY2(log().contains(QLatin1String("[projectile] <b>hi</b>")), qPrintable(log()));
-        QVERIFY2(log().contains(QLatin1String("[projectile] got given.bin")), qPrintable(log()));
+        QVERIFY2(log().contains(QLatin1String("<b>hi</b>")), qPrintable(log()));
+        QVERIFY2(log().contains(QLatin1String("got given.bin")), qPrintable(log()));
         QVERIFY2(log().contains(QLatin1String("Finished:")), qPrintable(log()));
         QVERIFY(QFileInfo::exists(d.filePath(QStringLiteral("games/built/yes.txt"))));
         QVERIFY(QFileInfo::exists(d.filePath(QStringLiteral("games/built/given.bin"))));

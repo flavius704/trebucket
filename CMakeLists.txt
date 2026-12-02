@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: EUPL-1.2
 cmake_minimum_required(VERSION 3.21)
-project(trebucket VERSION 0.1.2 LANGUAGES CXX)
+project(trebucket VERSION 0.1.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

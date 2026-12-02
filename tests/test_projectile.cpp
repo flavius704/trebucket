@@ -898,6 +898,10 @@ private Q_SLOTS:
         row("non-constant url", "f = ask(\"q\"); fget(f, \"url\");", "");
         row("non-constant question", "f = fget(\"http://a/b\", \"url\"); ask(f);", "");
         row("non-constant fask", "f = fget(\"http://a/b\", \"url\"); fask(f);", "");
+        row("non-constant dask", "f = ask(\"q\"); dask(f);", "constant");
+        row("dask of the folder", "dask(\".\");", "inside the working folder");
+        row("dask of the state", "dask(\".projectile/x\");", "reserved");
+        row("dask dotdot", "dask(\"../up\");", "..");
         row("bad strategy", "fget(\"x\", \"ftp\");", "");
         row("ftp url", "fget(\"ftp://a/b\", \"url\");", "");
         row("url with no name", "fget(\"https://a/\", \"url\");", "");
@@ -1449,6 +1453,100 @@ private Q_SLOTS:
             QCOMPARE(h.scriptLines, QStringList{"none"});
             QCOMPARE(r.soft.size(), 1);
         }
+    }
+
+    void askingForFolders()
+    {
+        const QString src = m_dir.filePath("steam/My Game");
+        put(src + "/game.exe", "exe");
+        put(src + "/data/levels.pak", "pak");
+        put(src + "/bin/run.sh", "#!/bin/sh\n");
+        QVERIFY(QFile::setPermissions(src + "/bin/run.sh", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(QFile::link("data/levels.pak", src + "/levels.pak"));     // stays inside: kept
+        QVERIFY(QFile::link("/etc/passwd", src + "/passwd"));             // absolute: left out
+        QVERIFY(QFile::link("../../outside", src + "/up"));               // leads out: left out
+        const QByteArray script = "d = dask(\"vanilla\");\nif (d === false) { echo(\"none\"); } else { echo(d); }\n";
+        {
+            FakeHost h;
+            h.files << src;
+            const Report r = go(package(script), h);
+            QCOMPARE(r.message, QString());
+            QCOMPARE(int(r.outcome), int(Outcome::Done));
+            QCOMPARE(h.scriptLines, QStringList{"vanilla"});
+            QCOMPARE(slurp(folder() + "/vanilla/game.exe"), QByteArray("exe"));
+            QCOMPARE(slurp(folder() + "/vanilla/data/levels.pak"), QByteArray("pak"));
+            QVERIFY(QFileInfo(folder() + "/vanilla/bin/run.sh").isExecutable());
+            QCOMPARE(QFileInfo(folder() + "/vanilla/levels.pak").symLinkTarget(), folder() + "/vanilla/data/levels.pak");
+            QVERIFY(!QFileInfo(folder() + "/vanilla/passwd").isSymLink());
+            QVERIFY(!QFileInfo(folder() + "/vanilla/up").isSymLink());
+            QVERIFY(h.lines.join("\n").contains("Left out of vanilla: 2"));
+            QCOMPARE(slurp(src + "/game.exe"), QByteArray("exe"));   // the original stays
+            // Nothing is left beside the state.
+            QCOMPARE(QDir(folder() + "/.projectile").entryList({"tmp.*", "part.*"}, QDir::AllEntries | QDir::Hidden),
+                     QStringList());
+        }
+        {
+            init();
+            FakeHost h;
+            h.files << QString();     // cancelled
+            const Report r = go(package(script), h);
+            QCOMPARE(int(r.outcome), int(Outcome::Done));
+            QCOMPARE(h.scriptLines, QStringList{"none"});
+            QCOMPARE(r.soft.size(), 1);
+        }
+        {
+            init();
+            FakeHost h;
+            const Report r = go(package(script), h);
+            QCOMPARE(int(r.outcome), int(Outcome::NeedsAnswer));
+            QCOMPARE(r.needKind, QStringLiteral("folder"));
+            QCOMPARE(r.needText, QStringLiteral("vanilla"));
+            QCOMPARE(r.json().value("need").toObject().value("kind").toString(), QStringLiteral("folder"));
+        }
+        {
+            init();
+            FakeHost h;
+            RunOptions o;
+            o.files.insert("vanilla", src);
+            QCOMPARE(int(go(package(script), h, o).outcome), int(Outcome::Done));
+            QCOMPARE(slurp(folder() + "/vanilla/game.exe"), QByteArray("exe"));
+        }
+        // A file, or a folder holding the working folder, is refused.
+        for (const QString &bad : {src + "/game.exe", collection()}) {
+            init();
+            FakeHost h;
+            h.files << bad;
+            const Report r = go(package(script), h);
+            QCOMPARE(h.scriptLines, QStringList{"none"});
+            QCOMPARE(r.soft.size(), 1);
+            QVERIFY(!QFileInfo::exists(folder() + "/vanilla"));
+        }
+        {
+            // Something already there by that name stops the run.
+            init();
+            FakeHost h;
+            h.files << src;
+            const Report r = go(package("fput(\"x\", \"vanilla\");\n" + script), h);
+            QCOMPARE(int(r.outcome), int(Outcome::Failed));
+            QVERIFY2(r.message.contains("already there"), qPrintable(r.message));
+        }
+        {
+            // A repeat run keeps the copy and does not ask again.
+            init();
+            const Package p = package(script + "b = ask(\"last?\");\n");
+            FakeHost h;
+            h.files << src;
+            QCOMPARE(int(go(p, h).outcome), int(Outcome::NeedsAnswer));
+            put(src + "/game.exe", "changed");
+            FakeHost again;
+            RunOptions o;
+            o.answers.insert("last?", true);
+            QCOMPARE(int(go(p, again, o).outcome), int(Outcome::Done));
+            QVERIFY(again.lines.join("\n").contains("Already have vanilla"));
+            QCOMPARE(slurp(folder() + "/vanilla/game.exe"), QByteArray("exe"));
+            put(src + "/game.exe", "exe");
+        }
+        QCOMPARE(previewJson(package(script)).value("folders").toArray().toVariantList(), QVariantList{"vanilla"});
     }
 
     void archivesStayInTheirLane()

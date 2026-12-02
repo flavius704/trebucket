@@ -4469,6 +4469,7 @@ static void printPreview(const projectile::Package &p)
     section("asks for files", v.filePrompts);
     section("asks for discs (an image, or a drive to rip)", v.discs);
     section("asks for floppy disks (an image, or a drive to read)", v.floppies);
+    section("asks for folders to copy in, into", v.folders);
     section("can run", v.runs);
     section("installs libraries", v.libs);
     section("bundled", p.files);
@@ -4562,7 +4563,7 @@ int Cli::projectileApply()
     }
     for (const QString &s : a.all("file")) {
         QString text, value;
-        if (!split(s, v.filePrompts + v.discs + v.floppies + projectile::runnerPrompts(), &text, &value))
+        if (!split(s, v.filePrompts + v.discs + v.floppies + v.folders + projectile::runnerPrompts(), &text, &value))
             return usage(QStringLiteral("--file: the script asks for no such file: %1").arg(s));
         o.files.insert(text, value);
     }
@@ -4655,6 +4656,8 @@ int Cli::projectileApply()
         }
         else if (r.needKind == QLatin1String("ask"))
             errLine(QStringLiteral("  run again with --answer \"%1=Y\" or =N").arg(r.needText));
+        else if (r.needKind == QLatin1String("folder"))
+            errLine(QStringLiteral("  run again with --file \"%1=FOLDER\"").arg(r.needText));
         else
             errLine(QStringLiteral("  run again with --file \"%1=PATH\"").arg(r.needText));
     } else if (r.outcome != projectile::Outcome::Done) {

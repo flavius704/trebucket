@@ -295,6 +295,8 @@ Q_SIGNALS:
     void projectileProgress(const QString &what, double fraction);
     void projectileAsked(const QString &kind, const QString &text);
     void projectileFileAsked(const QString &text);
+    // dask(): answered with projectileAnswerFile() too.
+    void projectileFolderAsked(const QString &text);
     // drives: [{device, name, note}]; answered with projectileAnswerFile().
     void projectileDiscAsked(const QString &text, const QVariantList &drives, const QString &media);
     // The lines that close the box.

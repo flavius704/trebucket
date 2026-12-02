@@ -289,7 +289,7 @@ struct Builtin {
 };
 
 constexpr Builtin kBuiltins[] = {
-    {"fget", 2, 2}, {"fask", 1, 1}, {"fint", 1, 1}, {"fbnd", 1, 2}, {"fcpy", 2, 2}, {"fmov", 2, 2}, {"fput", 2, 2},
+    {"fget", 2, 2}, {"fask", 1, 1}, {"dask", 1, 1}, {"fint", 1, 1}, {"fbnd", 1, 2}, {"fcpy", 2, 2}, {"fmov", 2, 2}, {"fput", 2, 2},
     {"frem", 1, 1}, {"frdr", 1, 1}, {"fexs", 1, 1}, {"flib", 2, 2}, {"fdsc", 2, 2}, {"fflp", 2, 2}, {"verify", 2, -1}, {"unpack", 2, 3}, {"pack", 2, 3}, {"strip_data_track", 2, 4}, {"fpch", 2, 3}, {"ask", 1, 1}, {"echo", 1, 1},
     {"stop", 1, 1}, {"build_config", 0, 0},
 };
@@ -979,6 +979,15 @@ private:
             }
         } else if (fn == "fask") {
             mustBeConstant(e, 0, "the text");
+        } else if (fn == "dask") {
+            if (const auto v = mustBeConstant(e, 0, "the folder's name")) {
+                QString why;
+                const auto p = checkPath(*v, PathUse::Write, &why);
+                if (!p)
+                    issue(e.args.at(0).pos, why);
+                else if (p->isEmpty())
+                    issue(e.args.at(0).pos, QStringLiteral("dask() takes a folder inside the working folder"));
+            }
         } else if (fn == "fdsc") {
             mustBeConstant(e, 0, "the text");
             if (const auto f = mustBeConstant(e, 1, "the formats")) {

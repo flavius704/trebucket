@@ -138,6 +138,12 @@ Rectangle {
                           (path) => { t.say("> " + path); kiosk.projectileAnswerFile(path) },
                           () => { t.say(qsTr("> (no file)")); kiosk.projectileAnswerFile("") })
         }
+        function onProjectileFolderAsked(text) {
+            t.say(text)
+            t.picker.open(text, "folder", "",
+                          (path) => { t.say("> " + path); kiosk.projectileAnswerFile(path) },
+                          () => { t.say(qsTr("> (no folder)")); kiosk.projectileAnswerFile("") })
+        }
         function onProjectileDiscAsked(text, drives, media) {
             const floppy = media === "floppy"
             const none = floppy ? qsTr("> (no disk)") : qsTr("> (no disc)")

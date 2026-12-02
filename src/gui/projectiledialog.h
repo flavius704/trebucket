@@ -38,6 +38,7 @@ private:
     void showProgress(const QString &what, qint64 done, qint64 total);
     void askYesNo(const QString &kind, const QString &text);
     void askForFile(const QString &text);
+    void askForFolder(const QString &text);
     void askForDisc(const QString &text, const QJsonArray &drives, const QString &media);
     void chooseImage(const QString &text, bool floppy);
     void runEnded(const QString &outcome, const QString &message, const QJsonObject &report);

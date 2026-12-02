@@ -417,8 +417,8 @@ ProjectileJob *Kiosk::projectileJob()
                                     {QStringLiteral("wantsNetwork"), projectileWantsNetwork(preview)}},
                                    QString());
     });
-    connect(m_projectile, &ProjectileJob::line, this, [this](const QString &text, bool fromScript) {
-        Q_EMIT projectileLine(fromScript ? QStringLiteral("[projectile] ") + text : text);
+    connect(m_projectile, &ProjectileJob::line, this, [this](const QString &text, bool) {
+        Q_EMIT projectileLine(text);
     });
     connect(m_projectile, &ProjectileJob::progress, this, [this](const QString &what, qint64 done, qint64 total) {
         Q_EMIT projectileProgress(what, total > 0 ? double(done) / double(total) : -1);
@@ -426,6 +426,7 @@ ProjectileJob *Kiosk::projectileJob()
     connect(m_projectile, &ProjectileJob::asked, this,
             [this](const QString &kind, const QString &text, const QString &) { Q_EMIT projectileAsked(kind, text); });
     connect(m_projectile, &ProjectileJob::fileAsked, this, &Kiosk::projectileFileAsked);
+    connect(m_projectile, &ProjectileJob::folderAsked, this, &Kiosk::projectileFolderAsked);
     connect(m_projectile, &ProjectileJob::discAsked, this,
             [this](const QString &text, const QJsonArray &drives, const QString &media) {
                 Q_EMIT projectileDiscAsked(text, drives.toVariantList(), media);

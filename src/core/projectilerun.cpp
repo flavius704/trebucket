@@ -55,6 +55,11 @@ std::optional<QString> Host::askDisc(const QString &text, const QList<DriveChoic
 {
     return askFile(text);
 }
+
+std::optional<QString> Host::askFolder(const QString &text)
+{
+    return askFile(text);
+}
 Fetcher::~Fetcher() = default;
 
 QString trustNotice()
@@ -342,6 +347,8 @@ Preview preview(const Script &s)
             add(p.questions, cleanText(constantOf(s, c.args.at(0))));
         else if (c.text == "fask")
             add(p.filePrompts, cleanText(constantOf(s, c.args.at(0))));
+        else if (c.text == "dask")
+            add(p.folders, cleanText(constantOf(s, c.args.at(0))));
         else if (c.text == "verify")
             for (size_t i = 1; i < c.args.size(); ++i)
                 add(p.hashes, QString::fromUtf8(constantOf(s, c.args.at(i))));
@@ -416,6 +423,7 @@ QJsonObject previewJson(const Package &p)
                        {QStringLiteral("libs"), QJsonArray::fromStringList(v.libs)},
                        {QStringLiteral("discs"), QJsonArray::fromStringList(v.discs)},
                        {QStringLiteral("floppies"), QJsonArray::fromStringList(v.floppies)},
+                       {QStringLiteral("folders"), QJsonArray::fromStringList(v.folders)},
                        {QStringLiteral("script"), cleanText(p.source, true)}};
 }
 
@@ -567,6 +575,7 @@ private:
     std::unique_ptr<FileLock> m_lock;
     QHash<QByteArray, Value> m_vars;
     QMap<QString, FileRec> m_files;
+    QMap<QString, QString> m_folders;   // dask(): the folder in the working folder, and where it came from
     QString m_started;
     JsonNode m_json;
 
@@ -696,6 +705,9 @@ private:
                 r.state = QStringLiteral("unverified");
             m_files.insert(it.key(), r);
         }
+        const QJsonObject folders = doc.value(QLatin1String("folders")).toObject();
+        for (auto it = folders.begin(); it != folders.end(); ++it)
+            m_folders.insert(it.key(), it.value().toObject().value(QLatin1String("from")).toString());
     }
 
     void save(const QString &status)
@@ -709,6 +721,9 @@ private:
             if (it->state == QLatin1String("accepted"))
                 accepted.append(QJsonObject{{QStringLiteral("path"), it.key()}, {QStringLiteral("sha256"), it->sha256}});
         }
+        QJsonObject folders;
+        for (auto it = m_folders.cbegin(); it != m_folders.cend(); ++it)
+            folders.insert(it.key(), QJsonObject{{QStringLiteral("from"), it.value()}});
         const QJsonObject doc{{QStringLiteral("format"), kStateFormat},
                               {QStringLiteral("name"), QString::fromUtf8(m_p.script.name)},
                               {QStringLiteral("version"), QString::fromUtf8(m_p.script.version)},
@@ -716,6 +731,7 @@ private:
                               {QStringLiteral("status"), status},
                               {QStringLiteral("started"), m_started},
                               {QStringLiteral("files"), files},
+                              {QStringLiteral("folders"), folders},
                               {QStringLiteral("accepted"), accepted}};
         QString err;
         if (!atomicWrite(m_state + QStringLiteral("/state.json"), toJson(doc), &err))
@@ -860,7 +876,9 @@ private:
 
     // Copies a file to a temporary name, then into place: an interrupted
     // copy never looks like a finished one.
-    bool copyInto(const QString &from, const QString &to, unsigned mode, QString *why)
+    // `step`, if given, is told each block instead of the host's progress.
+    bool copyInto(const QString &from, const QString &to, unsigned mode, QString *why,
+                  const std::function<void(qint64)> &step = {})
     {
         const QString tmp = newTemp("part");
         const int in = ::open(enc(from).constData(), O_RDONLY | O_CLOEXEC);
@@ -909,7 +927,10 @@ private:
             if (!ok)
                 break;
             done += n;
-            m_host.progress(what, done, st.st_size);
+            if (step)
+                step(n);
+            else
+                m_host.progress(what, done, st.st_size);
         }
         ::close(in);
         if (::close(out) != 0 && ok) {
@@ -1172,6 +1193,165 @@ private:
             if (!copyInto(fi.filePath(), abs(name), 0644, &why))
                 fatal(pos, why);
             received(pos, name, resource, QStringLiteral("unverified"));
+        }
+    }
+
+    // ---- folders from outside -------------------------------------------------
+
+    // dask(): a folder the person points at is copied, whole, into `name`.
+    // The copy is made beside the state and moved into place at the end, so
+    // a run that is stopped halfway leaves nothing that looks finished.
+    Value dask(const Expr &c)
+    {
+        const QByteArray bytes = constantOf(m_p.script, c.args.at(0));
+        QString why;
+        const auto checked = checkPath(bytes, PathUse::Write, &why);
+        if (!checked || checked->isEmpty())
+            fatal(c.pos, checked ? QStringLiteral("dask() takes a folder inside the working folder") : why);
+        const QString name = onDisk(c.pos, *checked, PathUse::Write);
+        if (m_folders.contains(name) && isFolder(name)) {
+            say(QStringLiteral("Already have %1").arg(name));
+            return Value::of(name.toUtf8());
+        }
+        const QString text = cleanText(bytes);
+        QString path = m_o.files.value(text);
+        if (path.isEmpty()) {
+            const auto a = m_host.askFolder(QStringLiteral("The folder to copy into %1").arg(name));
+            if (!a) {
+                m_r.needKind = QStringLiteral("folder");
+                m_r.needText = text;
+                halt(Outcome::NeedsAnswer, QStringLiteral("this needs a folder to copy into %1").arg(name));
+            }
+            path = *a;
+        }
+        if (path.isEmpty())
+            return soft(c.pos, QStringLiteral("no folder given for %1").arg(name));
+        path = expandTilde(path);
+        char real[PATH_MAX];
+        if (!realpath(enc(path).constData(), real))
+            return soft(c.pos, QStringLiteral("%1: %2").arg(path, dec(strerror(errno))));
+        const QString from = dec(real);
+        struct stat st;
+        if (stat(real, &st) != 0 || !S_ISDIR(st.st_mode))
+            return soft(c.pos, QStringLiteral("%1 is not a folder").arg(path));
+        if (isInside(m_root, from))
+            return soft(c.pos, QStringLiteral("%1 holds the working folder, so it cannot be copied into it").arg(path));
+        if (isInside(from, m_root))
+            return soft(c.pos, QStringLiteral("%1 is inside the working folder").arg(path));
+        if (lstat(enc(abs(name)).constData(), &st) == 0)
+            fatal(c.pos, QStringLiteral("dask(): '%1' is already there").arg(name));
+
+        TreeCopy t;
+        t.from = from;
+        t.what = QStringLiteral("copying %1").arg(name);
+        sizeTree(from, &t.total);
+        say(QStringLiteral("Copying %1 into %2").arg(path, name));
+        const QString tmp = newTemp("tmp");
+        removeTree(tmp, m_state);
+        if (::mkdir(enc(tmp).constData(), 0755) != 0)
+            fatal(c.pos, QStringLiteral("cannot create %1: %2").arg(tmp, dec(strerror(errno))));
+        try {
+            copyTree(c.pos, from, tmp, name, &t);
+            makeParent(c.pos, name);
+            if (::rename(enc(tmp).constData(), enc(abs(name)).constData()) != 0)
+                fatal(c.pos, QStringLiteral("cannot put %1 in place: %2").arg(name, dec(strerror(errno))));
+        } catch (const Halt &) {
+            removeTree(tmp, m_state);
+            throw;
+        }
+        m_folders.insert(name, from);
+        save(QStringLiteral("unfinished"));
+        say(QStringLiteral("Copied %1 into %2 (%3 files)").arg(path, name).arg(t.files));
+        if (t.left > 0)
+            say(QStringLiteral("Left out of %1: %2 links that lead out of it, or entries that are neither files nor folders").arg(name).arg(t.left));
+        return Value::of(name.toUtf8());
+    }
+
+    struct TreeCopy {
+        QString from, what;
+        qint64 total = 0, done = 0;
+        int files = 0, left = 0;
+    };
+
+    // The bytes of the files under `dir`, for the progress.
+    static void sizeTree(const QString &dir, qint64 *total)
+    {
+        DIR *d = opendir(enc(dir).constData());
+        if (!d)
+            return;
+        while (const dirent *e = readdir(d)) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+                continue;
+            const QString p = dir + QLatin1Char('/') + dec(e->d_name);
+            struct stat st;
+            if (lstat(enc(p).constData(), &st) != 0)
+                continue;
+            if (S_ISDIR(st.st_mode))
+                sizeTree(p, total);
+            else if (S_ISREG(st.st_mode))
+                *total += st.st_size;
+        }
+        closedir(d);
+    }
+
+    // Everything in `src` (outside) into `dst` (the temporary copy), whose
+    // paths are `rel` once in place. Each name is checked like a script's
+    // path. A link goes as a link when it is relative and stays inside the
+    // folder being copied; any other link, and anything that is neither a
+    // file nor a folder, is left out.
+    void copyTree(Pos pos, const QString &src, const QString &dst, const QString &rel, TreeCopy *t)
+    {
+        QStringList names;
+        DIR *d = opendir(enc(src).constData());
+        if (!d)
+            fatal(pos, QStringLiteral("cannot read %1: %2").arg(src, dec(strerror(errno))));
+        while (const dirent *e = readdir(d)) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+                continue;
+            const QByteArray raw(e->d_name);
+            if (QString::fromUtf8(raw).toUtf8() != raw) {
+                closedir(d);
+                fatal(pos, QStringLiteral("dask(): a name in %1 is not UTF-8: %2").arg(src, cleanText(raw)));
+            }
+            names << dec(e->d_name);
+        }
+        closedir(d);
+        names.sort();
+        for (const QString &n : std::as_const(names)) {
+            const QString from = src + QLatin1Char('/') + n, to = dst + QLatin1Char('/') + n;
+            const QString inside = rel + QLatin1Char('/') + n;
+            QString why;
+            if (!checkPath(inside.toUtf8(), PathUse::Write, &why))
+                fatal(pos, QStringLiteral("dask(): %1 has a name a projectile cannot use: %2").arg(from, why));
+            struct stat st;
+            if (lstat(enc(from).constData(), &st) != 0)
+                fatal(pos, QStringLiteral("cannot read %1: %2").arg(from, dec(strerror(errno))));
+            if (S_ISDIR(st.st_mode)) {
+                if (::mkdir(enc(to).constData(), (st.st_mode & 0777) | 0700) != 0)
+                    fatal(pos, QStringLiteral("cannot create %1: %2").arg(inside, dec(strerror(errno))));
+                copyTree(pos, from, to, inside, t);
+            } else if (S_ISREG(st.st_mode)) {
+                if (!copyInto(from, to, (st.st_mode & 0777) | 0600, &why, [&](qint64 bytes) {
+                        t->done += bytes;
+                        m_host.progress(t->what, t->done, t->total);
+                    }))
+                    fatal(pos, why);
+                ++t->files;
+            } else if (S_ISLNK(st.st_mode)) {
+                char buf[PATH_MAX];
+                const ssize_t len = readlink(enc(from).constData(), buf, sizeof(buf) - 1);
+                buf[len > 0 ? len : 0] = 0;
+                const QString target = dec(buf);
+                if (target.isEmpty() || target.startsWith(QLatin1Char('/'))
+                    || !isInside(QDir::cleanPath(src + QLatin1Char('/') + target), t->from, false)) {
+                    ++t->left;
+                    continue;
+                }
+                if (::symlink(buf, enc(to).constData()) != 0)
+                    fatal(pos, QStringLiteral("cannot make the link %1: %2").arg(inside, dec(strerror(errno))));
+            } else {
+                ++t->left;
+            }
         }
     }
 
@@ -3481,6 +3661,8 @@ private:
             return fget(c);
         if (fn == "fask")
             return fask(c);
+        if (fn == "dask")
+            return dask(c);
         if (fn == "fdsc")
             return fdsc(c);
         if (fn == "fflp")

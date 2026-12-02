@@ -228,8 +228,8 @@ does not pin is an error.
 
 ## 9. Paths
 
-Every path in a script is relative to the working folder. The one way in from
-outside is `fask`, where the user gives the path, not the script.
+Every path in a script is relative to the working folder. The ways in from
+outside are `fask` and `dask`, where the user gives the path, not the script.
 
 - **`workdir(name)`** is a single folder name, created inside the user's game
   collection. It cannot contain `/` or `\`, cannot be `.` or `..`, and cannot
@@ -329,6 +329,35 @@ works on the copy. For an Inno Setup installer, the `name-1.bin`,
 `name-2.bin`... beside it are copied too (section on installers below). The original is never touched. A repeat run reuses the copy
 without asking. `--file "text=PATH"` answers it ahead of time; see section 11
 for a run with nobody to ask.
+
+**`dask(name)`** asks the user for a folder and copies everything in it into
+the folder `name` in the working folder. It returns `name`, or `false` if
+they cancel or give something that is not a folder (soft failures). `name`
+is a constant path inside the working folder, and nothing may be there yet;
+that is a hard failure. It is for a game that comes as a folder, not an
+archive or an installer: a store client's download, or a copy installed
+long ago. The person sees the script's `echo` lines above it, so say there
+which folder you need and where it usually is:
+
+```
+echo("Download My Game in your store's client, then give its folder (usually ~/Games/My Game).");
+dask("mygame-vanilla");
+verify("mygame-vanilla/GAME.EXE", "sha256:...");
+pack("mygame-vanilla", "mygame-vanilla.7z");
+frdr("mygame-vanilla");
+```
+
+On a terminal it reads a path, and the window and the kiosk open a folder
+picker. Subfolders, files and their permissions are copied. A link goes as a
+link when it is relative and stays inside the folder; any other link, and
+anything that is neither a file nor a folder, is left out, and the run says
+how many. A name a script could not use (not UTF-8, a backslash, a control
+character) stops the run. The copy is made beside the run's state and put in
+place when it is complete, so a stopped run never leaves half a folder. The
+folder given cannot hold the working folder or be inside it, and it is never
+changed. A repeat run keeps the copy without asking. Nothing in it is
+verified by itself: `verify` the files that matter. `--file "name=FOLDER"`
+answers it ahead of time.
 
 **`fdsc(text, formats)`** asks for one disc and returns the name of its
 image in the working folder, or `false` if the user cancels or the disc
@@ -762,8 +791,8 @@ if (!fpch("game/GAME.exe", "gog-to-original.bps")) {
 applyPatch = ask("Do you want a fan patch to be applied?");
 ```
 
-What a script prints always appears with a `[projectile]` label, so it cannot
-pass as trebucket's own warning.
+What a script prints appears as it is, with no label, among trebucket's own
+lines.
 
 ### Shared libraries
 
@@ -936,7 +965,7 @@ Every front end runs the same thing, the command line:
 | | Runs it with | Prompts |
 |---|---|---|
 | Terminal | `trebucket projectile apply` | In the terminal |
-| Window | The Projectile button in the toolbar | A terminal box for the output, dialogs for Y/N and files |
+| Window | The Projectile button in the toolbar | A terminal box for the output, dialogs for Y/N, files and folders |
 | Kiosk | Settings, System, for those who can manage profiles | The same, driven by keyboard or pad |
 | MCP | `projectile_inspect`, `projectile_apply` | None; the answers are arguments |
 | Scripts | `apply --events` | JSON lines on stdin and stdout |
@@ -963,8 +992,8 @@ unfinished and a later run goes on.
 ## 12. Provenance
 
 `.projectile/state.json` in the game folder records the projectile's name,
-version and hash, and each file with its resource, hash and state, accepted at
-a prompt or not.
+version and hash, each file with its resource, hash and state, accepted at a
+prompt or not, and each folder `dask` copied with the folder it came from.
 
 A library keeps `provenance.json` beside its `lib.json`: the projectile's
 name, version and hash, the folder it was installed from, when, and the

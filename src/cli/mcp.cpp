@@ -733,7 +733,7 @@ const QList<ToolDef> &tools()
          "Runs a projectile, which builds a new game folder. Inspect it first and tell the user what it fetches. "
          "A script ending in build_config() adds the game to the library and reports it under `game`. A run with "
          "nobody to ask stops with outcome needs_answer and `need` saying what it needs: {kind:\"ask\",text} for a "
-         "question, {kind:\"file\",text} for a file, {kind:\"accept\",file,sha256,known} for a file whose hash does "
+         "question, {kind:\"file\",text} for a file, {kind:\"folder\",text} for a folder to copy in (answer with files, text to the folder's absolute path), {kind:\"accept\",file,sha256,known} for a file whose hash does "
          "not match or is unknown, {kind:\"config\",text,sha256} for the game entry and the commands it runs, {kind:\"runner\",text,runner} "
          "when a helper program (innoextract for an installer, cdrdao to rip a disc with audio) is not installed (answer "
          "with files, text to the absolute path; it is saved as that runner), {kind:\"disc\",text,drives} for a CD "
@@ -743,7 +743,7 @@ const QList<ToolDef> &tools()
          "already got are kept, so call again with the same arguments plus the answer. Those decisions belong to the "
          "user: put the question to them, and pass accept only after they agree to that file or entry at their own "
          "risk. Never pass accept on your own.",
-         R"({"type":"object","properties":{"file":{"type":"string","description":"Path of the .projectile file"},"into":{"type":"string","description":"Folder of games; default: the setting library/gamesDir"},"fetch":{"type":"boolean","description":"Allow downloads"},"from":{"type":"array","items":{"type":"string"},"description":"Folders fget(name, \"local\") looks in"},"accept":{"type":"array","items":{"type":"string"},"description":"sha256:... (or disc-sha256:... for a disc image, floppy-sha256:... for a floppy image) of files and game entries the user accepted at their own risk"},"answers":{"type":"object","additionalProperties":{"type":"boolean"},"description":"Question text to the user's answer"},"files":{"type":"object","additionalProperties":{"type":"string"},"description":"Prompt text to the path the user gave"}},"required":["file"],"additionalProperties":false})",
+         R"({"type":"object","properties":{"file":{"type":"string","description":"Path of the .projectile file"},"into":{"type":"string","description":"Folder of games; default: the setting library/gamesDir"},"fetch":{"type":"boolean","description":"Allow downloads"},"from":{"type":"array","items":{"type":"string"},"description":"Folders fget(name, \"local\") looks in"},"accept":{"type":"array","items":{"type":"string"},"description":"sha256:... (or disc-sha256:... for a disc image, floppy-sha256:... for a floppy image) of files and game entries the user accepted at their own risk"},"answers":{"type":"object","additionalProperties":{"type":"boolean"},"description":"Question text to the user's answer"},"files":{"type":"object","additionalProperties":{"type":"string"},"description":"Prompt text (for a folder: the folder name in need.text) to the path the user gave"}},"required":["file"],"additionalProperties":false})",
          false, false, kLongTimeout,
          [](const QJsonObject &a, QString *err) {
              if (!need(a, "file", err))

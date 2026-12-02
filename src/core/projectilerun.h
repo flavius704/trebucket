@@ -76,6 +76,8 @@ struct Preview {
     QStringList discs;
     // fflp() prompts: a floppy image or a drive to rip.
     QStringList floppies;
+    // dask() names: the folders the person is asked to copy in.
+    QStringList folders;
     // fbnd() paths by bundle name ("" = main), read from it when it is there.
     QMap<QString, QStringList> bundleReads;
 };
@@ -109,8 +111,7 @@ struct DriveChoice {
 class Host {
 public:
     virtual ~Host();
-    // One line of trebucket's own, or (fromScript) one of the script's, which
-    // the host shows with the [projectile] label.
+    // One line of trebucket's own, or (fromScript) one of the script's.
     virtual void say(const QString &line, bool fromScript) = 0;
     virtual void progress(const QString &what, qint64 done, qint64 total) = 0;
     virtual Answer ask(const Prompt &p) = 0;
@@ -121,6 +122,9 @@ public:
     // "floppy". By default the same as askFile().
     virtual std::optional<QString> askDisc(const QString &text, const QList<DriveChoice> &drives,
                                            const QString &media);
+    // dask(): a folder's path, "" if cancelled, nullopt if there is no one
+    // to ask. By default the same as askFile().
+    virtual std::optional<QString> askFolder(const QString &text);
 };
 
 class Fetcher {
@@ -139,7 +143,7 @@ struct RunOptions {
     QStringList fromDirs;            // fget(..., "local")
     QSet<QString> accept;            // "sha256:..." approved ahead of time
     QMap<QString, bool> answers;     // ask(), by question
-    QMap<QString, QString> files;    // fask(), fdsc() and fflp(), by its text
+    QMap<QString, QString> files;    // fask(), fdsc() and fflp() by its text, dask() by its folder
     DriveAccess *drives = nullptr;   // fdsc(); nullptr: the system's drives
     FloppyAccess *floppies = nullptr; // fflp(); nullptr: the system's drives
 };
@@ -166,7 +170,8 @@ struct Report {
     // (a shared library flib() installs; answered the same way), "runner"
     // (where needRunner, innoextract or cdrdao, is; answered like a fask, by
     // its text), "disc" (fdsc text: an image, or a drive of needDrives) or
-    // "floppy" (fflp text, the same way).
+    // "floppy" (fflp text, the same way) or "folder" (dask's folder name:
+    // a folder to copy into it).
     QString needKind, needText, needFile, needHash, needRunner;
     QStringList needKnown;
     QList<DriveChoice> needDrives;

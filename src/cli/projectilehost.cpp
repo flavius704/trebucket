@@ -177,10 +177,10 @@ void TerminalHost::endProgress()
     m_what.clear();
 }
 
-void TerminalHost::say(const QString &line, bool fromScript)
+void TerminalHost::say(const QString &line, bool)
 {
     endProgress();
-    put(stdout, (fromScript ? QStringLiteral("[projectile] ") + line : line).toUtf8() + '\n');
+    put(stdout, line.toUtf8() + '\n');
 }
 
 void TerminalHost::progress(const QString &what, qint64 done, qint64 total)
@@ -270,9 +270,9 @@ std::optional<QString> TerminalHost::askDisc(const QString &text, const QList<pr
     return a;
 }
 
-void CollectingHost::say(const QString &line, bool fromScript)
+void CollectingHost::say(const QString &line, bool)
 {
-    output.append(fromScript ? QStringLiteral("[projectile] ") + line : line);
+    output.append(line);
 }
 
 static void emitEvent(const QJsonObject &o)
@@ -352,6 +352,15 @@ std::optional<QString> EventHost::askDisc(const QString &text, const QList<proje
                                 {QStringLiteral("note"), d.note}});
     emitEvent({{QStringLiteral("event"), QStringLiteral("disc")}, {QStringLiteral("text"), text},
                {QStringLiteral("drives"), list}, {QStringLiteral("media"), media}});
+    const QJsonValue p = readReply().value(QLatin1String("path"));
+    if (!p.isString())
+        return std::nullopt;
+    return p.toString();
+}
+
+std::optional<QString> EventHost::askFolder(const QString &text)
+{
+    emitEvent({{QStringLiteral("event"), QStringLiteral("folder")}, {QStringLiteral("text"), text}});
     const QJsonValue p = readReply().value(QLatin1String("path"));
     if (!p.isString())
         return std::nullopt;

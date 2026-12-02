@@ -60,6 +60,7 @@ public:
     std::optional<QString> askFile(const QString &text) override;
     std::optional<QString> askDisc(const QString &text, const QList<projectile::DriveChoice> &drives,
                                    const QString &media) override;
+    std::optional<QString> askFolder(const QString &text) override;
     void end(const QJsonObject &report);
 
 private:

@@ -45,6 +45,8 @@ Q_SIGNALS:
     void asked(const QString &kind, const QString &text, const QString &file);
     // Answered with answerFile().
     void fileAsked(const QString &text);
+    // dask(): a folder, answered with answerFile() too.
+    void folderAsked(const QString &text);
     // fdsc(): an image's path or a drive's device; answered with
     // answerFile(). drives: [{device, name, note}].
     // media: "disc" or "floppy"

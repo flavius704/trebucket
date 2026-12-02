@@ -122,13 +122,14 @@ ProjectileDialog::ProjectileDialog(const QString &file, QWidget *parent, const Q
     connect(m_openFolder, &QPushButton::clicked, this, [this] { openExternal(QUrl::fromLocalFile(m_folder)); });
 
     connect(m_job, &ProjectileJob::inspected, this, &ProjectileDialog::showPreview);
-    connect(m_job, &ProjectileJob::line, this, [this](const QString &text, bool fromScript) {
-        say(fromScript ? QStringLiteral("[projectile] ") + text : text);
+    connect(m_job, &ProjectileJob::line, this, [this](const QString &text, bool) {
+        say(text);
     });
     connect(m_job, &ProjectileJob::progress, this, &ProjectileDialog::showProgress);
     connect(m_job, &ProjectileJob::asked, this,
             [this](const QString &kind, const QString &text, const QString &) { askYesNo(kind, text); });
     connect(m_job, &ProjectileJob::fileAsked, this, &ProjectileDialog::askForFile);
+    connect(m_job, &ProjectileJob::folderAsked, this, &ProjectileDialog::askForFolder);
     connect(m_job, &ProjectileJob::discAsked, this, &ProjectileDialog::askForDisc);
     connect(m_job, &ProjectileJob::finished, this, &ProjectileDialog::runEnded);
 
@@ -216,6 +217,25 @@ void ProjectileDialog::askForFile(const QString &text)
     });
     connect(d, &QDialog::rejected, this, [this] {
         say(tr("> (no file)"));
+        m_job->answerFile(QString());
+    });
+    m_prompt = d;
+    d->open();
+}
+
+void ProjectileDialog::askForFolder(const QString &text)
+{
+    say(text);
+    auto *d = new QFileDialog(this, text, QDir::homePath());
+    d->setFileMode(QFileDialog::Directory);
+    d->setOption(QFileDialog::ShowDirsOnly);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    connect(d, &QFileDialog::fileSelected, this, [this](const QString &path) {
+        say(QStringLiteral("> ") + path);
+        m_job->answerFile(path);
+    });
+    connect(d, &QDialog::rejected, this, [this] {
+        say(tr("> (no folder)"));
         m_job->answerFile(QString());
     });
     m_prompt = d;

@@ -273,7 +273,7 @@ private Q_SLOTS:
         QTRY_VERIFY(dlg.findChild<QFileDialog *>());
         dlg.findChild<QFileDialog *>()->reject();
         QTRY_VERIFY(terminal->toPlainText().contains(QLatin1String("Finished:")));
-        QVERIFY(terminal->toPlainText().contains(QLatin1String("[projectile] <b>hello</b>")));
+        QVERIFY(terminal->toPlainText().contains(QLatin1String("<b>hello</b>")));
         QVERIFY(QFileInfo::exists(d.filePath(QStringLiteral("games/built/yes.txt"))));
         // The first answer is remembered.
         QCOMPARE(setting(QStringLiteral("library/gamesDir")).toString(), d.filePath(QStringLiteral("games")));
