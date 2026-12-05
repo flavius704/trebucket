@@ -222,7 +222,7 @@ Wine settings of a `runner: "wine"` version.
 | `registryCapture` | string | Save what the game changes in the registry (HKCU and HKLM) as registry.reg in the version's data dir (per profile; folder mode: wine-saves/registry.reg) and import it before the next launch; what an earlier capture imported is put back first, so profiles and versions sharing a prefix each see their own. all: every key except the ones Wine itself keeps changing (devices, fonts, drives, Software\Wine) - for finding out what a game uses; the session log lists the keys. listed: only registryKeys. Default off. Needs waitWineserver. (one of `"off"`, `"all"`, `"listed"`) |
 | `registryIgnore` | array of string | Keys never captured, with everything below them. |
 | `registryKeys` | array of string | For registryCapture listed: keys captured with everything below them, e.g. HKCU\Software\Studio\Game or HKLM\Software\Studio (also matches Software\Wow6432Node\Studio). |
-| `saveDirs` | array of string | Paths relative to the Wine user profile, e.g. AppData/Roaming/Studio, linked out of the prefix. |
+| `saveDirs` | array of string | Paths relative to the Wine user profile (drive_c/users/<user>, or drive_c/users/steamuser with a Proton build), e.g. AppData/Roaming/Studio, linked out of the prefix. |
 | `waitWineserver` | boolean | Also wait for wineserver -w before the game counts as ended. Default true. |
 
 No other keys are allowed.

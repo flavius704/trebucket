@@ -15,6 +15,9 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QHash>
+#include <QMutex>
+#include <QProcess>
 
 #include <cerrno>
 #include <cstring>
@@ -36,7 +39,40 @@ static QString userName()
     return qEnvironmentVariable("USER", QStringLiteral("user"));
 }
 
-QString wineUserProfile(const QString &prefix) { return prefix + QStringLiteral("/drive_c/users/") + userName(); }
+// The Windows user name a wine build runs as: Proton's Wine (Valve's tree,
+// also as Gentoo's wine-proton) is always "steamuser" and says "Proton" in
+// its --version; other builds use the Unix user name.
+static QString wineUserName(const QString &wineBinary)
+{
+    if (wineBinary.isEmpty())
+        return userName();
+    static QMutex mutex;
+    static QHash<QString, QString> cache;
+    const QString key = QFileInfo(wineBinary).canonicalFilePath();
+    QMutexLocker lock(&mutex);
+    const auto it = cache.constFind(key);
+    if (it != cache.constEnd())
+        return *it;
+    QProcess p;
+    p.setProcessChannelMode(QProcess::MergedChannels);
+    p.start(wineBinary, {QStringLiteral("--version")});
+    bool proton = false;
+    if (p.waitForFinished(5000))
+        proton = p.readAll().contains("Proton");
+    else if (p.state() != QProcess::NotRunning) {
+        p.kill();
+        p.waitForFinished();
+    }
+    const QString name = proton ? QStringLiteral("steamuser") : userName();
+    if (!key.isEmpty())
+        cache.insert(key, name);
+    return name;
+}
+
+QString wineUserProfile(const QString &prefix, const QString &wineBinary)
+{
+    return prefix + QStringLiteral("/drive_c/users/") + wineUserName(wineBinary);
+}
 
 QString unixToWinePath(const QString &path)
 {
@@ -305,9 +341,9 @@ static bool startRegistryCapture(const WinePrepareContext &ctx, QString *err)
 }
 
 // Replaces links into $HOME (Desktop, Documents, ...) with empty dirs.
-static void sandbox(const QString &prefix, QStringList *changed)
+static void sandbox(const QString &prefix, const QString &wineBinary, QStringList *changed)
 {
-    const QString profile = wineUserProfile(prefix);
+    const QString profile = wineUserProfile(prefix, wineBinary);
     const QStringList names{QStringLiteral("Desktop"), QStringLiteral("Documents"), QStringLiteral("My Documents"),
                             QStringLiteral("Downloads"), QStringLiteral("Music"), QStringLiteral("My Music"),
                             QStringLiteral("Pictures"), QStringLiteral("My Pictures"), QStringLiteral("Videos"),
@@ -444,7 +480,7 @@ bool prepareWinePrefix(const WinePrepareContext &ctx, QStringList *warnings, QSt
 
     if (managed) {
         QStringList changed;
-        sandbox(prefix, &changed);
+        sandbox(prefix, s.wineBinary, &changed);
         if (!changed.isEmpty())
             ctx.log(QStringLiteral("sandboxed: %1").arg(changed.join(QLatin1String(", "))));
     }
@@ -616,7 +652,7 @@ bool prepareWinePrefix(const WinePrepareContext &ctx, QStringList *warnings, QSt
         return false;
 
     // Save dirs.
-    const QString profile = wineUserProfile(prefix);
+    const QString profile = wineUserProfile(prefix, s.wineBinary);
     for (const QString &sd : v.wine.saveDirs) {
         const QString clean = QDir::cleanPath(sd);
         if (clean.isEmpty() || clean.startsWith(QLatin1String("..")) || QDir::isAbsolutePath(clean)) {

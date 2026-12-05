@@ -54,8 +54,9 @@ RegistryCapture finishRegistryCapture(const QString &prefix);
 // Where a saveDir lives outside the prefix.
 QString saveDirTarget(const Game &g, const Version &v, const QString &saveDir);
 
-// The Windows user profile dir inside a prefix (drive_c/users/<user>).
-QString wineUserProfile(const QString &prefix);
+// The Windows user profile dir inside a prefix (drive_c/users/<user>): the
+// Unix user, or "steamuser" when wineBinary is a Proton build.
+QString wineUserProfile(const QString &prefix, const QString &wineBinary = QString());
 
 // "Reset Wine prefix": deletes the prefix (only launcher-managed prefixes, or
 // with force for an explicit path). Saves linked out stay where they are.

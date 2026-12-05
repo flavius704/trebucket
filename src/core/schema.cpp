@@ -312,7 +312,7 @@ static const char *kSchemaText = R"json({
           "description": "Drive letter (a-y, not c) -> mapping. Re-applied on every launch."
         },
         "registry": { "type": "array", "items": { "type": "string" }, "description": ".reg files in the game folder; imported on creation and when changed." },
-        "saveDirs": { "type": "array", "items": { "type": "string" }, "description": "Paths relative to the Wine user profile, e.g. AppData/Roaming/Studio, linked out of the prefix." },
+        "saveDirs": { "type": "array", "items": { "type": "string" }, "description": "Paths relative to the Wine user profile (drive_c/users/<user>, or drive_c/users/steamuser with a Proton build), e.g. AppData/Roaming/Studio, linked out of the prefix." },
         "dllOverrides": { "type": "array", "items": { "type": "string" }, "description": "e.g. ddraw=n,b" },
         "debug": { "type": "string", "description": "WINEDEBUG; default fixme-all." },
         "waitWineserver": { "type": "boolean", "description": "Also wait for wineserver -w before the game counts as ended. Default true." },
