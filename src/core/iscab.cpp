@@ -62,6 +62,7 @@ constexpr int kVolumeHeaderV6 = 64;
 constexpr int kGroupSlots = 71;
 constexpr qint64 kMaxHeader = 64LL << 20;
 constexpr qint64 kChunk = 64 * 1024;
+constexpr qsizetype kMaxEntries = 1000000;
 
 constexpr quint16 kSplit = 1;
 constexpr quint16 kObfuscated = 2;
@@ -496,6 +497,9 @@ bool IsCab::open(const QString &path, QString *err)
                 e.path = parts.join(QLatin1Char('/')).replace(QLatin1Char('\\'), QLatin1Char('/'));
                 e.size = qint64(std::min<quint64>(fd.expanded, quint64(std::numeric_limits<qint64>::max())));
                 d->entries << e;
+                // Groups may name the same files over and over.
+                if (d->entries.size() > kMaxEntries)
+                    return damaged("too many files");
             }
         }
     }

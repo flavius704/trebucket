@@ -165,15 +165,17 @@ QString globError(const QString &pattern)
 {
     if (pattern.trimmed().isEmpty())
         return QStringLiteral("empty pattern");
-    int depth = 0;
+    // Classes end where the matcher ends them: "[[]" is one, for a '['.
     for (int i = 0; i < pattern.size(); ++i) {
-        if (pattern[i] == QLatin1Char('['))
-            ++depth;
-        else if (pattern[i] == QLatin1Char(']') && depth > 0)
-            --depth;
+        if (pattern[i] != QLatin1Char('['))
+            continue;
+        bool ignored = false;
+        const int end = matchClass(pattern, i, QLatin1Char('x'), &ignored);
+        if (end > 0)
+            i = end - 1;
+        else if (pattern.indexOf(QLatin1Char(']'), i) < 0)
+            return QStringLiteral("unterminated '[' in pattern");
     }
-    if (depth > 0)
-        return QStringLiteral("unterminated '[' in pattern");
     if (pattern.contains(QLatin1String("..")))
         return QStringLiteral("pattern must not contain '..'");
     return QString();

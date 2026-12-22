@@ -511,6 +511,28 @@ private Q_SLOTS:
         QCOMPARE(run({QStringLiteral("remove"), QStringLiteral("quitter"), QStringLiteral("--json")}).rc, 0);
     }
 
+    // A stop is for the game: a post command that takes longer than the
+    // 5 s a stopped game gets still runs to its end.
+    void stopSparesPostCommands()
+    {
+        QVERIFY(writeFile(game("poster/play.sh"), "#!/bin/sh\ntrap 'exit 0' TERM\nsleep 30 &\nwait\n", true));
+        QVERIFY(writeFile(game("poster/after.sh"), "#!/bin/sh\nsleep 6\necho done > after.txt\n", true));
+        Run r = run({QStringLiteral("new"), game("poster"), QStringLiteral("--title"), QStringLiteral("Poster"),
+                     QStringLiteral("--executable"), QStringLiteral("./play.sh")});
+        QCOMPARE(r.rc, 0);
+        r = run({QStringLiteral("set"), QStringLiteral("poster"), QStringLiteral("versions.main.post"),
+                 QStringLiteral(R"([["./after.sh"]])")});
+        QVERIFY2(r.rc == 0, (r.out + r.err).constData());
+        r = run({QStringLiteral("launch"), QStringLiteral("poster"), QStringLiteral("--detach"), QStringLiteral("--json")});
+        QVERIFY2(r.rc == 0, (r.out + r.err).constData());
+        const QString logPath = r.obj().value(QLatin1String("log")).toString();
+        r = run({QStringLiteral("stop"), QStringLiteral("poster"), QStringLiteral("--json")});
+        QTRY_VERIFY_WITH_TIMEOUT(readFile(logPath).contains("game ended after"), 15000);
+        QTRY_VERIFY2_WITH_TIMEOUT(QFile::exists(game("poster/after.txt")), readFile(logPath).constData(), 15000);
+        QVERIFY2(!readFile(logPath).contains("did not exit after SIGTERM"), readFile(logPath).constData());
+        QCOMPARE(run({QStringLiteral("remove"), QStringLiteral("poster"), QStringLiteral("--json")}).rc, 0);
+    }
+
     // Another machine sharing the library holds the game: its heartbeat
     // counts until it is kStaleSeconds old.
     void remoteLock()

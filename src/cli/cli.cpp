@@ -2019,9 +2019,11 @@ int Cli::cmdStop()
     if (holder->remote)
         return fail(Locked, QStringLiteral("remote"),
                     QStringLiteral("%1:%2 is running on %3; stop it there").arg(t.g.id(), holder->version, holder->host));
+    // Two profiles may play one game at once: the session that holds the lock
+    // found above, not any of the game's.
     qint64 pid = 0;
     for (const SessionInfo &s : runningSessions())
-        if (s.gameFolder == t.g.folder)
+        if (s.gameFolder == t.g.folder && s.pid == holder->pid)
             pid = s.pid;
     if (pid <= 0)
         return fail(Locked, QStringLiteral("locked"),

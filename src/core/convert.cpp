@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QMap>
+#include <QSet>
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -88,19 +89,30 @@ struct Item {
     struct stat st;
 };
 
-void collect(const QString &root, const QString &rel, const QStringList &excluded, QList<Item> *out, QStringList *warnings)
+// False with *err when something cannot be read: the archive takes the
+// folder's place, so it must not lack files that are there.
+bool collect(const QString &root, const QString &rel, const QSet<QString> &excluded, QList<Item> *out, QStringList *warnings,
+             QString *err)
 {
     const QString dir = rel.isEmpty() ? root : root + QLatin1Char('/') + rel;
     DIR *d = opendir(enc(dir).constData());
     if (!d) {
-        warnings->append(QStringLiteral("cannot read %1: %2").arg(dir, dec(strerror(errno))));
-        return;
+        *err = QStringLiteral("cannot read %1: %2").arg(dir, dec(strerror(errno)));
+        return false;
     }
     QStringList names;
-    while (struct dirent *de = readdir(d))
+    errno = 0;
+    while (struct dirent *de = readdir(d)) {
         if (strcmp(de->d_name, ".") && strcmp(de->d_name, ".."))
             names << dec(de->d_name);
+        errno = 0;
+    }
+    const int readError = errno;
     closedir(d);
+    if (readError) {
+        *err = QStringLiteral("cannot read %1: %2").arg(dir, dec(strerror(readError)));
+        return false;
+    }
     std::sort(names.begin(), names.end());
     for (const QString &n : names) {
         const QString r = rel.isEmpty() ? n : rel + QLatin1Char('/') + n;
@@ -108,16 +120,21 @@ void collect(const QString &root, const QString &rel, const QStringList &exclude
         if (excluded.contains(full))
             continue;
         Item it{r, {}};
-        if (lstat(enc(full).constData(), &it.st) != 0)
-            continue;
+        if (lstat(enc(full).constData(), &it.st) != 0) {
+            if (errno == ENOENT)
+                continue;   // deleted since
+            *err = QStringLiteral("cannot read %1: %2").arg(full, dec(strerror(errno)));
+            return false;
+        }
         if (!S_ISREG(it.st.st_mode) && !S_ISDIR(it.st.st_mode) && !S_ISLNK(it.st.st_mode)) {
             warnings->append(QStringLiteral("skipped special file %1").arg(r));
             continue;
         }
         out->append(it);
-        if (S_ISDIR(it.st.st_mode))
-            collect(root, r, excluded, out, warnings);
+        if (S_ISDIR(it.st.st_mode) && !collect(root, r, excluded, out, warnings, err))
+            return false;
     }
+    return true;
 }
 } // namespace
 
@@ -160,7 +177,9 @@ ConvertResult packFolder(const PackJob &plan, const std::function<void(qint64, q
 {
     ConvertResult res;
     QList<Item> items;
-    collect(plan.sourceFolder, QString(), plan.excluded, &items, &res.warnings);
+    if (!collect(plan.sourceFolder, QString(), QSet<QString>(plan.excluded.cbegin(), plan.excluded.cend()), &items,
+                 &res.warnings, &res.error))
+        return res;
     qint64 total = 0;
     for (const Item &i : items)
         if (S_ISREG(i.st.st_mode))

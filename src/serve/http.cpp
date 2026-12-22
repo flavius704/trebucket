@@ -289,6 +289,7 @@ struct HttpServer::Conn {
     HttpRequest req;
     qint64 len = 0;                         // body length
     std::shared_ptr<QTemporaryFile> spool;  // a body over kMemBody
+    qint64 spooled = 0;                     // written to it so far
     bool busy = false;                      // with the handler
     bool done = false;                      // answered
     std::unique_ptr<QFile> out;             // a file being sent
@@ -445,8 +446,9 @@ void HttpServer::onData(QTcpSocket *s)
     const QByteArray data = s->readAll();
     if (c->haveHeaders) {
         if (c->spool) {
-            const qint64 want = c->len - c->spool->size();
-            if (c->spool->write(data.left(want)) < 0) {
+            const QByteArray part = data.left(c->len - c->spooled);
+            c->spooled += part.size();
+            if (c->spool->write(part) != part.size()) {
                 send(s, &c->req, HttpResponse::error(500, QStringLiteral("spool_error"), QStringLiteral("cannot store the request body")));
                 return;
             }
@@ -517,7 +519,9 @@ void HttpServer::onData(QTcpSocket *s)
         const QString dir = m_spoolDir.isEmpty() ? QDir::tempPath() : m_spoolDir;
         QDir().mkpath(dir);
         c->spool = std::make_shared<QTemporaryFile>(dir + QStringLiteral("/upload-XXXXXX"));
-        if (!c->spool->open() || c->spool->write(rest.left(c->len)) < 0) {
+        const QByteArray part = rest.left(c->len);
+        c->spooled = part.size();
+        if (!c->spool->open() || c->spool->write(part) != part.size()) {
             send(s, &req, HttpResponse::error(500, QStringLiteral("spool_error"), QStringLiteral("cannot store the request body")));
             return;
         }
@@ -531,11 +535,15 @@ void HttpServer::onData(QTcpSocket *s)
 void HttpServer::dispatch(QTcpSocket *s)
 {
     Conn *c = m_conns.value(s);
-    const qint64 have = c->spool ? c->spool->size() : c->buf.size();
+    const qint64 have = c->spool ? c->spooled : c->buf.size();
     if (have < c->len)
         return;
     if (c->spool) {
-        c->spool->flush();
+        // A full disk may show only now, when the rest is written out.
+        if (!c->spool->flush() || c->spool->size() != c->len) {
+            send(s, &c->req, HttpResponse::error(500, QStringLiteral("spool_error"), QStringLiteral("cannot store the request body")));
+            return;
+        }
         c->req.bodyFile = c->spool->fileName();
     } else {
         c->req.body = c->buf.left(c->len);

@@ -12,6 +12,8 @@
 #include <QRegularExpression>
 #include <QSet>
 
+#include <algorithm>
+#include <array>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -813,9 +815,15 @@ bool applyHunks(const QString &name, const QList<Hunk> &hunks, QByteArray *data,
                        .arg(name).arg(n + 1).arg(h.oldStart).arg(h.oldCount).arg(h.at);
             return false;
         }
-        img.remove(found, span);
-        for (qsizetype i = 0; i < post.size(); ++i)
-            img.insert(found + i, post[i]);
+        // In place where the counts match; the rest moves once, not per line.
+        const qsizetype same = qMin(span, post.size());
+        std::copy(post.cbegin(), post.cbegin() + same, img.begin() + found);
+        if (span > same) {
+            img.remove(found + same, span - same);
+        } else if (post.size() > same) {
+            img.insert(found + same, post.size() - same, QByteArray());
+            std::copy(post.cbegin() + same, post.cend(), img.begin() + found + same);
+        }
     }
     QByteArray out;
     for (const QByteArray &l : img)

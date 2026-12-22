@@ -631,7 +631,11 @@ bool syncSaves(const QString &folder, const QString &version, const QString &loc
         if (f.dir >= 0 && f.dir < dirs.size() && validRemotePath(f.path))
             server.insert(keyOf(f.dir, f.path), f);
     }
-    for (const RemoteDataFile &f : remoteDataFiles(dirs))
+    QString listError;
+    const auto here = remoteDataFiles(dirs, &listError);
+    if (!here)
+        return fail(err, QStringLiteral("the saves here cannot be read, so they are not synced: %1").arg(listError));
+    for (const RemoteDataFile &f : *here)
         if (validRemotePath(f.path))
             local.insert(keyOf(f.dir, f.path), f);
     const QString stateFile = remoteSavesStateFile(folder, localProfile);

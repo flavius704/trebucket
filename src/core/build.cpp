@@ -224,11 +224,28 @@ QStringList trackedFiles(const QString &folder, const Layer &l)
     return out;
 }
 
+namespace {
+// Names the sources of one list. Two layers may read the same folder (with
+// other files, or into another place): the n-th is compared with the n-th.
+class SourceKeys {
+public:
+    QString next(const SourceStamp &s)
+    {
+        const QString k = s.kind + QLatin1Char('\n') + s.path;
+        return k + QLatin1Char('\n') + QString::number(m_count[k]++);
+    }
+
+private:
+    QHash<QString, int> m_count;
+};
+} // namespace
+
 QList<SourceStamp> snapshotSources(const Game &g, const Version &v, const QList<SourceStamp> &known)
 {
     QHash<QString, const SourceStamp *> byKey;
+    SourceKeys knownKeys, keys;
     for (const SourceStamp &k : known)
-        byKey.insert(k.kind + QLatin1Char('\n') + k.path, &k);
+        byKey.insert(knownKeys.next(k), &k);
     const auto carry = [](FileStamp &now, const FileStamp *was) {
         if (was && !now.missing() && now.sameStat(*was))
             now.hash = was->hash;
@@ -238,7 +255,7 @@ QList<SourceStamp> snapshotSources(const Game &g, const Version &v, const QList<
         SourceStamp s;
         s.kind = l.isArchive() ? QStringLiteral("archive") : QStringLiteral("folder");
         s.path = g.layerPath(l);
-        const SourceStamp *was = byKey.value(s.kind + QLatin1Char('\n') + s.path);
+        const SourceStamp *was = byKey.value(keys.next(s));
         if (l.isArchive()) {
             s.file = statFile(s.path);
             s.missing = s.file.missing();
@@ -263,7 +280,7 @@ QList<SourceStamp> snapshotSources(const Game &g, const Version &v, const QList<
         s.path = g.patchPath(p);
         s.file = statFile(s.path);
         s.missing = s.file.missing();
-        const SourceStamp *was = byKey.value(s.kind + QLatin1Char('\n') + s.path);
+        const SourceStamp *was = byKey.value(keys.next(s));
         carry(s.file, was ? &was->file : nullptr);
         out.append(s);
     }
@@ -358,14 +375,14 @@ BuildCheck checkBuild(const Game &g, const Version &v, bool hash, const HashProg
         return c;
     }
 
-    QHash<QString, int> was;  // kind\npath -> index in the record
+    QHash<QString, int> was;  // SourceKeys -> index in the record
+    SourceKeys recordKeys, keys;
     for (int i = 0; i < c.record->sources.size(); ++i)
-        was.insert(c.record->sources[i].kind + QLatin1Char('\n') + c.record->sources[i].path, i);
-    QSet<QString> seen;
+        was.insert(recordKeys.next(c.record->sources[i]), i);
+    QSet<int> seen;
     for (SourceStamp &s : c.now) {
-        const QString key = s.kind + QLatin1Char('\n') + s.path;
-        seen.insert(key);
-        const int i = was.value(key, -1);
+        const int i = was.value(keys.next(s), -1);
+        seen.insert(i);
         if (i < 0) {
             c.changes << QStringLiteral("%1 was added").arg(describe(s));
             continue;
@@ -402,9 +419,9 @@ BuildCheck checkBuild(const Game &g, const Version &v, bool hash, const HashProg
         if (unsure)
             c.unsure << s.path;
     }
-    for (const SourceStamp &s : c.record->sources)
-        if (!seen.contains(s.kind + QLatin1Char('\n') + s.path))
-            c.changes << QStringLiteral("%1 was removed").arg(describe(s));
+    for (int i = 0; i < c.record->sources.size(); ++i)
+        if (!seen.contains(i))
+            c.changes << QStringLiteral("%1 was removed").arg(describe(c.record->sources[i]));
     if (c.changes.isEmpty() && c.record->recipe != buildRecipe(g, v))
         c.changes << QStringLiteral("the build settings changed");
     return c;
@@ -432,13 +449,14 @@ bool storeCoversBuild(const DataStore &store, const Manifest &m, const IgnoreRul
                 return false;
         }
     };
-    const auto hasDescendant = [&](const QString &p) {
-        const QString prefix = p + QLatin1Char('/');
-        for (const QString &f : files)
-            if (f.startsWith(prefix))
-                return true;
-        return false;
-    };
+    QSet<QString> parents;   // of a stored file
+    for (const QString &f : std::as_const(files))
+        for (qsizetype i = f.lastIndexOf(QLatin1Char('/')); i > 0; i = f.lastIndexOf(QLatin1Char('/'), i - 1)) {
+            const QString p = f.left(i);
+            if (parents.contains(p))
+                break;
+            parents.insert(p);
+        }
     for (auto it = m.current.cbegin(); it != m.current.cend(); ++it) {
         if (ignore.ignored(it.key()))
             continue;
@@ -447,7 +465,7 @@ bool storeCoversBuild(const DataStore &store, const Manifest &m, const IgnoreRul
             continue;
         if (files.contains(it.key()))
             continue;
-        if (it->type == EntryType::Dir && o == m.original.cend() && hasDescendant(it.key()))
+        if (it->type == EntryType::Dir && o == m.original.cend() && parents.contains(it.key()))
             continue;
         if (it->type == EntryType::Dir && o != m.original.cend())
             continue;  // same dir, other mode

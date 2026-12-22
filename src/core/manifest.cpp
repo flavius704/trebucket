@@ -182,17 +182,41 @@ struct Walker {
     const IgnoreRules &ignore;
     DiffResult &out;
     QSet<QString> seen;
+    QStringList unread;   // what could not be looked at ("" for the root)
+
+    // What could not be read is unknown, not gone.
+    bool unknown(const QString &p) const
+    {
+        for (const QString &u : unread)
+            if (u.isEmpty() || p == u || (p.startsWith(u) && p.at(u.size()) == QLatin1Char('/')))
+                return true;
+        return false;
+    }
 
     void walk(const QString &rel)
     {
         const QString dirPath = rel.isEmpty() ? root : root + QLatin1Char('/') + rel;
         DIR *d = opendir(enc(dirPath).constData());
         if (!d) {
+            if (errno == ENOENT && !rel.isEmpty()) {
+                seen.remove(rel);   // deleted since its parent was read
+                return;
+            }
             out.errors << QStringLiteral("cannot read %1: %2").arg(dirPath, dec(strerror(errno)));
+            unread << rel;
             return;
         }
         QStringList subdirs;
-        while (struct dirent *de = readdir(d)) {
+        for (;;) {
+            errno = 0;
+            const struct dirent *de = readdir(d);
+            if (!de) {
+                if (errno != 0) {
+                    out.errors << QStringLiteral("cannot read %1: %2").arg(dirPath, dec(strerror(errno)));
+                    unread << rel;
+                }
+                break;
+            }
             if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
                 continue;
             const QString name = dec(de->d_name);
@@ -201,8 +225,10 @@ struct Walker {
                 continue;
             struct stat st;
             if (fstatat(::dirfd(d), de->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
-                if (errno != ENOENT)
+                if (errno != ENOENT) {
                     out.errors << QStringLiteral("cannot stat %1: %2").arg(p, dec(strerror(errno)));
+                    unread << p;
+                }
                 continue;
             }
             if (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode))
@@ -291,11 +317,11 @@ struct Walker {
 DiffResult diffTree(const QString &root, const Manifest &m, const IgnoreRules &ignore)
 {
     DiffResult out;
-    Walker w{root, m, ignore, out, {}};
+    Walker w{root, m, ignore, out, {}, {}};
     w.walk(QString());
     QList<Change> deleted;
     for (auto it = m.current.begin(); it != m.current.end(); ++it) {
-        if (w.seen.contains(it.key()) || ignore.ignored(it.key()))
+        if (w.seen.contains(it.key()) || w.unknown(it.key()) || ignore.ignored(it.key()))
             continue;
         deleted.append({Change::Deleted, it.key(), it.value().type});
     }

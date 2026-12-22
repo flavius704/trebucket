@@ -178,8 +178,13 @@ std::optional<Entry> copyFileAtomic(const QString &src, const QString &dst, QStr
     fchmod(out, st.st_mode & 0777);
     struct timespec times[2] = {st.st_atim, st.st_mtim};
     futimens(out, times);
-    ::fsync(out);
-    ::close(out);
+    if (!syncAndClose(out)) {
+        const int se = errno;
+        ::unlink(tmpl.constData());
+        if (err)
+            *err = QStringLiteral("cannot write %1: %2").arg(dst, dec(strerror(se)));
+        return std::nullopt;
+    }
     struct stat dst_st;
     if (lstat(enc(dst).constData(), &dst_st) == 0 && S_ISDIR(dst_st.st_mode))
         removeTree(dst, dfi.absolutePath(), nullptr);
@@ -232,8 +237,12 @@ QStringList DataStore::readDeleted(const QString &dir)
         return out;
     for (const QByteArray &l : f.readAll().split('\n')) {
         const QString p = QString::fromUtf8(l).trimmed();
-        if (!p.isEmpty() && !p.startsWith(QLatin1Char('#')))
-            out << p;
+        if (p.isEmpty() || p.startsWith(QLatin1Char('#')))
+            continue;
+        // "./#name" is the file "#name" (see writeDeleted).
+        const QString clean = QDir::cleanPath(p);
+        if (clean != QLatin1String("."))
+            out << clean;
     }
     return out;
 }
@@ -248,8 +257,12 @@ bool DataStore::writeDeleted(const QString &dir, const QStringList &pathsIn, QSt
         return true;
     }
     QByteArray out;
-    for (const QString &p : paths)
+    for (const QString &p : paths) {
+        // Read back as a comment, or trimmed, without the "./".
+        if (p.startsWith(QLatin1Char('#')) || p.at(0).isSpace())
+            out += "./";
         out += p.toUtf8() + '\n';
+    }
     return atomicWrite(deletedFile(dir), out, err);
 }
 
@@ -323,8 +336,8 @@ bool DataStore::apply(const QString &root, Manifest &m, QStringList *warnings, Q
         for (const QString &rel : readDeleted(m_dirs[i].path)) {
             if (route(rel) != i)
                 continue;
-            if (rel.contains(QLatin1String("..")) || rel.startsWith(QLatin1Char('/')))
-                continue;
+            if (rel == QLatin1String("..") || rel.startsWith(QLatin1String("../")) || rel.startsWith(QLatin1Char('/')))
+                continue;   // readDeleted() cleaned it: ".." can only lead
             QString e;
             if (!removeAny(root + QLatin1Char('/') + rel, root, &e)) {
                 if (err)
@@ -345,15 +358,16 @@ bool DataStore::apply(const QString &root, Manifest &m, QStringList *warnings, Q
 DataStore::Report DataStore::save(const QString &root, const DiffResult &diff, Manifest &m) const
 {
     Report r;
-    QList<QStringList> deleted;
-    QList<bool> dirty;
+    QList<QSet<QString>> deleted;
+    QList<QStringList> listed;   // the changes each dir's deleted.txt has to record
     for (const Dir &d : m_dirs) {
-        deleted.append(readDeleted(d.path));
-        dirty.append(false);
+        const QStringList was = readDeleted(d.path);
+        deleted.append(QSet<QString>(was.begin(), was.end()));
+        listed.append(QStringList());
     }
     auto undelete = [&](int i, const QString &p) {
-        if (deleted[i].removeAll(p) > 0)
-            dirty[i] = true;
+        if (deleted[i].remove(p))
+            listed[i] << p;
     };
 
     QSet<QString> failed;
@@ -372,8 +386,8 @@ DataStore::Report DataStore::save(const QString &root, const DiffResult &diff, M
             }
             if (m.original.contains(c.path) || d.shared) {
                 if (!deleted[i].contains(c.path)) {
-                    deleted[i].append(c.path);
-                    dirty[i] = true;
+                    deleted[i].insert(c.path);
+                    listed[i] << c.path;
                 }
             }
             ++r.deleted;
@@ -432,11 +446,14 @@ DataStore::Report DataStore::save(const QString &root, const DiffResult &diff, M
             ++r.changed;
     }
     for (int i = 0; i < m_dirs.size(); ++i) {
-        if (!dirty[i])
+        if (listed[i].isEmpty())
             continue;
         QString e;
-        if (!writeDeleted(m_dirs[i].path, deleted[i], &e))
+        if (!writeDeleted(m_dirs[i].path, deleted[i].values(), &e)) {
             r.errors << e;
+            for (const QString &p : std::as_const(listed[i]))
+                failed.insert(p);
+        }
     }
     // Only successfully saved paths advance the manifest, so failures are
     // retried at the next checkpoint.

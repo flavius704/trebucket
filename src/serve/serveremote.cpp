@@ -412,8 +412,15 @@ bool ServeDaemon::handleRemote(const HttpRequest &req, const Principal &who, con
     if (what == QLatin1String("data")) {
         if (!get)
             return notAllowed("GET, HEAD");
+        QString listError;
+        const auto list = remoteDataFiles(dirs, &listError);
+        if (!list) {
+            // Half a list would read as deletions on the client.
+            respond(jsonError(500, "read_error", QStringLiteral("the saves on the server cannot be read: %1").arg(listError)));
+            return true;
+        }
         QJsonArray files;
-        for (const RemoteDataFile &f : remoteDataFiles(dirs))
+        for (const RemoteDataFile &f : *list)
             files.append(f.toJson());
         respond(HttpResponse::json(QJsonObject{
             {QStringLiteral("profile"), who.profile.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(who.profile)},

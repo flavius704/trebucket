@@ -915,11 +915,14 @@ void Kiosk::whenGameHasFocus(std::function<void()> f)
     const int wait = ++m_focusWaits;
     auto tries = std::make_shared<int>(20);
     auto poll = std::make_shared<std::function<void()>>();
-    *poll = [this, f, wait, tries, poll] {
+    // Weak: a function that holds itself is never freed. The timer's copy
+    // keeps it alive while it is still needed.
+    *poll = [this, f, wait, tries, weak = std::weak_ptr(poll)] {
         if (wait != m_focusWaits)   // another one since
             return;
         if (m_window && m_window->isActive() && --*tries > 0) {
-            QTimer::singleShot(100, this, *poll);
+            if (const auto again = weak.lock())
+                QTimer::singleShot(100, this, [again] { (*again)(); });
             return;
         }
         QTimer::singleShot(300, this, [this, f, wait] {
@@ -927,7 +930,7 @@ void Kiosk::whenGameHasFocus(std::function<void()> f)
                 f();
         });
     };
-    QTimer::singleShot(100, this, *poll);
+    QTimer::singleShot(100, this, [poll] { (*poll)(); });
 }
 
 bool Kiosk::hasSaveStates(const QString &folder) const

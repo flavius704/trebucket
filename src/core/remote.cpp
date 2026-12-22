@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
 
 namespace tb {
@@ -34,25 +35,41 @@ namespace {
 qint64 mtimeMs(const struct stat &st) { return qint64(st.st_mtim.tv_sec) * 1000 + st.st_mtim.tv_nsec / 1000000; }
 
 // Regular files under `root`, relative, sorted; symlinks are not followed.
-// `skip` (on the relative path) leaves out a file or a whole folder.
+// `skip` (on the relative path) leaves out a file or a whole folder. What
+// cannot be read is added to `errors`; what does not exist is not an error.
 void walkFiles(const QString &root, const std::function<bool(const QString &rel, bool dir)> &skip,
-               const std::function<void(const QString &rel, const struct stat &)> &found)
+               const std::function<void(const QString &rel, const struct stat &)> &found, QStringList *errors)
 {
+    const auto failed = [&](const QString &path) {
+        if (errno != ENOENT)
+            *errors << QStringLiteral("cannot read %1: %2").arg(path, dec(strerror(errno)));
+    };
     std::function<void(const QString &)> walk = [&](const QString &rel) {
-        DIR *d = opendir(enc(rel.isEmpty() ? root : root + QLatin1Char('/') + rel).constData());
+        const QString dir = rel.isEmpty() ? root : root + QLatin1Char('/') + rel;
+        DIR *d = opendir(enc(dir).constData());
         if (!d)
-            return;
+            return failed(dir);
         QStringList names;
-        while (struct dirent *de = readdir(d))
+        for (;;) {
+            errno = 0;
+            const struct dirent *de = readdir(d);
+            if (!de) {
+                if (errno != 0)
+                    failed(dir);
+                break;
+            }
             if (std::strcmp(de->d_name, ".") && std::strcmp(de->d_name, ".."))
                 names << dec(de->d_name);
+        }
         closedir(d);
         std::sort(names.begin(), names.end());
         for (const QString &n : names) {
             const QString p = rel.isEmpty() ? n : rel + QLatin1Char('/') + n;
             struct stat st;
-            if (lstat(enc(root + QLatin1Char('/') + p).constData(), &st) != 0)
+            if (lstat(enc(root + QLatin1Char('/') + p).constData(), &st) != 0) {
+                failed(root + QLatin1Char('/') + p);
                 continue;
+            }
             if (S_ISDIR(st.st_mode)) {
                 if (!skip || !skip(p, true))
                     walk(p);
@@ -198,7 +215,7 @@ bool noSymlinkBelow(const QString &root, const QString &rel)
 QList<RemoteFile> remoteVersionFiles(const Game &g, const Version &v, QString *err)
 {
     QList<RemoteFile> out;
-    QStringList missing;
+    QStringList missing, unread;
     QSet<QString> seen;
     const auto add = [&](const std::optional<RemoteFile> &f) {
         if (f && !seen.contains(f->path)) {
@@ -281,7 +298,7 @@ QList<RemoteFile> remoteVersionFiles(const Game &g, const Version &v, QString *e
                 f.mtime = mtimeMs(st);
                 f.exec = (st.st_mode & 0111) != 0;
                 add(f);
-            });
+            }, &unread);
         }
     }
     for (const QString &abs : libRegistryFiles(v))
@@ -299,6 +316,8 @@ QList<RemoteFile> remoteVersionFiles(const Game &g, const Version &v, QString *e
         }
     if (!missing.isEmpty() && err)
         *err = QStringLiteral("missing on the server: %1").arg(missing.join(QLatin1String(", ")));
+    else if (!unread.isEmpty() && err)
+        *err = QStringLiteral("on the server: %1").arg(unread.mid(0, 3).join(QLatin1String("; ")));
     return out;
 }
 
@@ -446,9 +465,10 @@ QString cachedFileHash(const QString &path)
     return h;
 }
 
-QList<RemoteDataFile> remoteDataFiles(const QStringList &dirs)
+std::optional<QList<RemoteDataFile>> remoteDataFiles(const QStringList &dirs, QString *err)
 {
     QList<RemoteDataFile> out;
+    QStringList errors;
     for (int i = 0; i < dirs.size(); ++i) {
         const QString root = dirs.at(i);
         walkFiles(root, {}, [&](const QString &rel, const struct stat &st) {
@@ -457,12 +477,19 @@ QList<RemoteDataFile> remoteDataFiles(const QStringList &dirs)
             f.path = rel;
             f.size = st.st_size;
             f.mtime = mtimeMs(st);
-            f.hash = cachedFileHash(root + QLatin1Char('/') + rel);
+            const QString abs = root + QLatin1Char('/') + rel;
+            f.hash = cachedFileHash(abs);
             if (!f.hash.isEmpty())
                 out.append(f);
-        });
+            else if (QFileInfo::exists(abs))   // else deleted meanwhile
+                errors << QStringLiteral("cannot read %1").arg(abs);
+        }, &errors);
     }
-    return out;
+    if (errors.isEmpty())
+        return out;
+    if (err)
+        *err = errors.mid(0, 3).join(QLatin1String("; "));
+    return std::nullopt;
 }
 
 // ---- the client side ----------------------------------------------------------

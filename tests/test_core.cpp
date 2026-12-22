@@ -5,8 +5,10 @@
 #include "core/profiles.h"
 #include "core/archive.h"
 #include "core/bps.h"
+#include "core/convert.h"
 #include "core/rtpatch.h"
 #include "core/build.h"
+#include "core/datastore.h"
 #include "core/game.h"
 #include "core/hash.h"
 #include "core/inotify.h"
@@ -44,8 +46,10 @@
 #include <archive.h>
 #include <archive_entry.h>
 #include <csignal>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 using namespace tb;
 
@@ -821,6 +825,19 @@ private Q_SLOTS:
         QCOMPARE(LocalCopy::sync(LocalCopy::Scope::Full).pushed, 1);
         QCOMPARE(get(D + QStringLiteral("/files/new.dat")), QByteArray("n"));
 
+        // The share goes away once the sync has begun (the game was loaded):
+        // its empty mount point is not a folder whose files were all deleted.
+        QVERIFY(QFile::rename(share, share + QStringLiteral(".away")));
+        QVERIFY(QDir().mkpath(share));
+        r = LocalCopy::syncGame(g);
+        QCOMPARE(r.removed, 0);
+        QVERIFY(!r.errors.isEmpty());
+        QCOMPARE(get(M(D + QStringLiteral("/files/new.dat"))), QByteArray("n"));
+        QVERIFY(QFileInfo::exists(M(folder + QStringLiteral("/stats.json"))));
+        QVERIFY(QDir(share).removeRecursively());
+        QVERIFY(QFile::rename(share + QStringLiteral(".away"), share));
+        QCOMPARE(LocalCopy::sync(LocalCopy::Scope::Full).summary(), QStringLiteral("up to date"));
+
         // The share is gone: the copy is read, and nothing in it is wiped.
         QVERIFY(QFile::rename(share, share + QStringLiteral(".away")));
         forgetReachability();
@@ -1037,6 +1054,147 @@ private Q_SLOTS:
     {
         QVERIFY(globError(QStringLiteral("*.log")).isEmpty());
         QVERIFY(!globError(QStringLiteral("[abc")).isEmpty());
+        // A class may hold a '['.
+        QVERIFY(globError(QStringLiteral("a[[]b")).isEmpty());
+        QVERIFY(globMatch(QStringLiteral("a[[]b"), QStringLiteral("a[b")));
+        QVERIFY(globError(QStringLiteral("[]a]")).isEmpty());
+        QVERIFY(!globError(QStringLiteral("a[[")).isEmpty());
+    }
+
+    // What cannot be read is an error, not a deletion: the saves in it stay.
+    // The archive takes the folder's place: it must not lack a file silently.
+    void packUnreadable()
+    {
+        if (::geteuid() == 0)
+            QSKIP("root reads everything");
+        QTemporaryDir d;
+        const QString root = d.filePath(QStringLiteral("game")), zip = d.filePath(QStringLiteral("game.zip"));
+        put(root + QStringLiteral("/a.txt"), "a");
+        put(root + QStringLiteral("/data/b.txt"), "b");
+        put(root + QStringLiteral("/logs/c.txt"), "c");
+        const PackJob job{root, zip, {root + QStringLiteral("/logs")}, PackLevel::Fast};
+        const QByteArray data = QFile::encodeName(root + QStringLiteral("/data"));
+        QCOMPARE(::chmod(data.constData(), 0), 0);
+        const ConvertResult bad = packFolder(job);
+        QCOMPARE(::chmod(data.constData(), 0755), 0);
+        QVERIFY(!bad.ok);
+        QVERIFY2(bad.error.contains(QStringLiteral("/data")), qPrintable(bad.error));
+        QCOMPARE(QDir(d.path()).entryList(QDir::Files), QStringList());
+        const ConvertResult good = packFolder(job);
+        QVERIFY2(good.ok, qPrintable(good.error));
+        QCOMPARE(good.files, 2);
+    }
+
+    void diffUnreadable()
+    {
+        if (::geteuid() == 0)
+            QSKIP("root reads everything");
+        QTemporaryDir d;
+        const QString root = d.filePath(QStringLiteral("work")), store = d.filePath(QStringLiteral("data"));
+        const QStringList files{QStringLiteral("gone.dat"), QStringLiteral("keep.dat"), QStringLiteral("saves/a.dat"),
+                                QStringLiteral("saves/deep/b.dat"), QStringLiteral("saves2/c.dat")};
+        Manifest m;
+        for (const QString &f : files) {
+            put(root + QLatin1Char('/') + f, f.toUtf8());
+            put(store + QStringLiteral("/files/") + f, f.toUtf8());
+        }
+        for (const QString &f : files + QStringList{QStringLiteral("saves"), QStringLiteral("saves/deep"), QStringLiteral("saves2")})
+            m.current.insert(f, *scanPath(root + QLatin1Char('/') + f, true));
+        QVERIFY(diffTree(root, m, {}).changes.isEmpty());
+
+        QVERIFY(QFile::remove(root + QStringLiteral("/gone.dat")));
+        const QByteArray saves = QFile::encodeName(root + QStringLiteral("/saves"));
+        QCOMPARE(::chmod(saves.constData(), 0), 0);
+        const auto readable = qScopeGuard([&] { ::chmod(saves.constData(), 0755); });
+        const DiffResult diff = diffTree(root, m, {});
+        QCOMPARE(diff.errors.size(), 1);
+        QCOMPARE(diff.changes.size(), 1);
+        QCOMPARE(diff.changes.first().path, QStringLiteral("gone.dat"));
+        DataStore(store, {}, {}).save(root, diff, m);
+        QVERIFY(!QFileInfo::exists(store + QStringLiteral("/files/gone.dat")));
+        QCOMPARE(get(store + QStringLiteral("/files/saves/a.dat")), QByteArray("saves/a.dat"));
+        QVERIFY(m.current.contains(QStringLiteral("saves/deep/b.dat")));
+
+        // The work dir itself is gone.
+        const DiffResult none = diffTree(d.filePath(QStringLiteral("nowhere")), m, {});
+        QCOMPARE(none.errors.size(), 1);
+        QVERIFY(none.changes.isEmpty());
+    }
+
+    // deleted.txt: every name comes back as it was, and only names inside the
+    // work dir are deleted.
+    void deletedNames()
+    {
+        QTemporaryDir d;
+        const QString data = d.filePath(QStringLiteral("data")), root = d.filePath(QStringLiteral("work"));
+        const QStringList names{QStringLiteral(" lead.txt"), QStringLiteral("#notes.txt"), QStringLiteral("a/#b"),
+                                QStringLiteral("foo..bar")};
+        QString err;
+        QVERIFY2(DataStore::writeDeleted(data, names, &err), qPrintable(err));
+        QCOMPARE(DataStore::readDeleted(data), names);
+        for (const QString &n : names)
+            put(root + QLatin1Char('/') + n, "x");
+        put(root + QStringLiteral("/kept"), "x");
+        put(d.filePath(QStringLiteral("outside")), "x");
+        // Written by hand: a comment, the work dir itself, a path out of it.
+        put(DataStore::deletedFile(data), get(DataStore::deletedFile(data)) + "# comment\n./\n.\n../outside\na/../../outside\n");
+        Manifest m;
+        QVERIFY2(DataStore(data, {}, {}).apply(root, m, nullptr, &err), qPrintable(err));
+        for (const QString &n : names)
+            QVERIFY2(!QFileInfo::exists(root + QLatin1Char('/') + n), qPrintable(n));
+        QVERIFY(QFileInfo::exists(root + QStringLiteral("/kept")));
+        QVERIFY(QFileInfo::exists(d.filePath(QStringLiteral("outside"))));
+    }
+
+    // Half a list of the saves would read as deletions on the other side.
+    void remoteDataUnreadable()
+    {
+        if (::geteuid() == 0)
+            QSKIP("root reads everything");
+        QTemporaryDir d;
+        const QString a = d.filePath(QStringLiteral("a"));
+        put(a + QStringLiteral("/files/one"), "1");
+        put(a + QStringLiteral("/files/sub/two"), "2");
+        QString err;
+        const auto all = remoteDataFiles({a, d.filePath(QStringLiteral("none"))}, &err);
+        QVERIFY2(all, qPrintable(err));
+        QCOMPARE(all->size(), 2);
+        for (const char *what : {"/files/sub", "/files/sub/two"}) {
+            const QByteArray p = QFile::encodeName(a) + what;
+            struct stat st;
+            QCOMPARE(::stat(p.constData(), &st), 0);
+            QCOMPARE(::chmod(p.constData(), 0), 0);
+            // Not the hash remembered from the first listing.
+            struct timespec times[2] = {{1000, 0}, {1000, 0}};
+            ::utimensat(AT_FDCWD, p.constData(), times, 0);
+            err.clear();
+            const auto part = remoteDataFiles({a}, &err);
+            ::chmod(p.constData(), st.st_mode & 07777);
+            QVERIFY(!part);
+            QVERIFY2(err.contains(QLatin1String("cannot read")), qPrintable(err));
+        }
+    }
+
+    // A running program whose file was replaced finds the new one.
+    void selfAfterUpgrade()
+    {
+        QTemporaryDir d;
+        const QString bin = d.filePath(QStringLiteral("prog"));
+        QVERIFY(QFile::copy(QStringLiteral("/proc/self/exe"), bin));
+        QVERIFY(QFile::setPermissions(bin, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        QProcess p;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("TB_TEST_PRINT_SELF"), QStringLiteral("1"));
+        p.setProcessEnvironment(env);
+        p.start(bin, {});
+        QVERIFY(p.waitForStarted());
+        QVERIFY(p.waitForReadyRead(30000));
+        QCOMPARE(p.readLine().trimmed(), bin.toUtf8());
+        QVERIFY(QFile::copy(bin, bin + QStringLiteral(".new")));
+        QCOMPARE(::rename(QFile::encodeName(bin + QStringLiteral(".new")).constData(), QFile::encodeName(bin).constData()), 0);
+        p.write("\n");
+        QVERIFY(p.waitForFinished(30000));
+        QCOMPARE(p.readAllStandardOutput().trimmed(), bin.toUtf8());
     }
 
     void jsonPath()
@@ -2654,9 +2812,26 @@ private Q_SLOTS:
         g = Game::load(gdir);
         v = *g.version(QStringLiteral("main"));
         QCOMPARE(checkBuild(g, v, true).changes, QStringList{QStringLiteral("the build settings changed")});
+        // Two layers of one folder, each with its own files.
+        writeDoc(R"({"type":"folder","path":"mod","include":["tool"]},{"type":"folder","path":"mod","include":["*.txt"],"into":"sub"})");
+        g = Game::load(gdir);
+        v = *g.version(QStringLiteral("main"));
+        record();
+        {
+            const BuildCheck c = checkBuild(g, v, false);
+            QVERIFY2(c.reusable(), qPrintable(c.changes.join(QLatin1String("; "))));
+            for (const SourceStamp &s : c.now)
+                QVERIFY(!s.files.isEmpty() && !s.files.first().hash.isEmpty());   // carried over
+        }
+        writeDoc(R"({"type":"folder","path":"mod","include":["tool"]})");
+        g = Game::load(gdir);
+        v = *g.version(QStringLiteral("main"));
+        QVERIFY(checkBuild(g, v, true).changes.join(QLatin1Char(';')).contains(QLatin1String("was removed")));
+
         writeDoc(two);
         g = Game::load(gdir);
         v = *g.version(QStringLiteral("main"));
+        record();
         QVERIFY(checkBuild(g, v, true).reusable());
 
         // An unfinished build is never reused.
@@ -2752,5 +2927,24 @@ private Q_SLOTS:
     }
 };
 
-QTEST_GUILESS_MAIN(TestCore)
+// As the program selfAfterUpgrade() starts: says where it is, twice.
+static int printSelf()
+{
+    const auto say = [] {
+        const QByteArray l = selfExecutable().toUtf8() + '\n';
+        return ::write(1, l.constData(), size_t(l.size())) == l.size();
+    };
+    char c;
+    return say() && ::read(0, &c, 1) == 1 && say() ? 0 : 1;
+}
+
+int main(int argc, char **argv)
+{
+    if (qEnvironmentVariableIsSet("TB_TEST_PRINT_SELF"))
+        return printSelf();
+    QCoreApplication app(argc, argv);
+    TestCore tc;
+    QTEST_SET_MAIN_SOURCE_PATH
+    return QTest::qExec(&tc, argc, argv);
+}
 #include "test_core.moc"

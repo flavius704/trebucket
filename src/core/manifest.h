@@ -56,7 +56,7 @@ struct DiffResult {
 
 // Compares the tree under `root` with `m.current`. Never follows symlinks.
 // A file counts as changed only if size or mtime differ and the hash
-// confirms it.
+// confirms it. What cannot be read is in `errors`, never a deletion.
 DiffResult diffTree(const QString &root, const Manifest &m, const IgnoreRules &ignore);
 
 // Updates `m.current` to the scanned state (after the changes were saved).

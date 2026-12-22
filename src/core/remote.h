@@ -88,7 +88,10 @@ struct RemoteDataFile {
     QJsonObject toJson() const;
     static RemoteDataFile fromJson(const QJsonObject &o);
 };
-QList<RemoteDataFile> remoteDataFiles(const QStringList &dirs);
+// Every regular file in the data dirs. nullopt when one of them cannot be
+// read: the sync takes a file that is not listed as deleted. (A data dir that
+// does not exist has no files.)
+std::optional<QList<RemoteDataFile>> remoteDataFiles(const QStringList &dirs, QString *err);
 // XXH3-128 of a file, remembered by path, size and mtime while the process runs.
 QString cachedFileHash(const QString &path);
 

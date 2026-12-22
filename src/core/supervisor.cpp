@@ -1308,9 +1308,11 @@ bool Session::restoreFromSources(const QStringList &paths, QString *why)
                 return false;
             }
         }
+        m_manifest.current.remove(p);
         const QString prefix = p + QLatin1Char('/');
-        for (auto it = m_manifest.current.begin(); it != m_manifest.current.end();)
-            it = it.key() == p || it.key().startsWith(prefix) ? m_manifest.current.erase(it) : std::next(it);
+        for (auto it = m_manifest.current.lowerBound(prefix);
+             it != m_manifest.current.end() && it.key().startsWith(prefix);)
+            it = m_manifest.current.erase(it);
     }
     for (auto it = byLayer.cbegin(); it != byLayer.cend(); ++it) {
         const Layer &l = m_v.layers[it.key()];
@@ -1942,6 +1944,9 @@ int Session::run(const QString &folder, const QString &versionId)
         QString e;
         runAndWait({m_spec.wineserver, QStringLiteral("-w")}, {}, true, &e);
     }
+    // The game is gone: a stop's SIGKILL must not reach what runs after it
+    // (the post commands, the upload of the saves).
+    m_killDeadline = m_ignoredKillDeadline = 0;
     m_endMs = nowMs();
     if (m_v.isWine()) {
         m_registry = finishRegistryCapture(m_spec.winePrefix);

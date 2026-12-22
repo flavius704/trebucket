@@ -73,6 +73,10 @@ bool mkpath(const QString &path, QString *err = nullptr);
 // which keeps an idle disk from spinning down.
 void keepOwnerOnly(const QString &path);
 
+// fsync + close: false (errno set) when the data did not reach the disk. A
+// filesystem that has no fsync is no error.
+bool syncAndClose(int fd);
+
 // temp file in the same directory + fsync + rename.
 bool atomicWrite(const QString &path, const QByteArray &data, QString *err = nullptr, unsigned newFileMode = 0644);
 std::optional<QJsonObject> readJsonObject(const QString &path, QString *err = nullptr);

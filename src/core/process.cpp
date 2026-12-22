@@ -393,7 +393,13 @@ QString selfExecutable()
     const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
     if (n <= 0)
         return QStringLiteral("trebucket");
-    return QString::fromUtf8(buf, int(n));
+    const QString exe = QString::fromUtf8(buf, int(n));
+    // An upgrade while this runs: the path reads as "<path> (deleted)", and
+    // the new binary is at <path>.
+    static const QString gone = QStringLiteral(" (deleted)");
+    if (exe.endsWith(gone) && !QFileInfo::exists(exe) && QFileInfo(exe.chopped(gone.size())).isExecutable())
+        return exe.chopped(gone.size());
+    return exe;
 }
 
 QString selfDir()

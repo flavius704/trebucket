@@ -16,6 +16,7 @@ from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
+from custom_components.trebucket.api import TrebucketError
 from custom_components.trebucket.const import DOMAIN
 
 BASE = "http://box:7480/api/v1"
@@ -256,6 +257,19 @@ async def test_events(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, 
     assert hass.states.get("remote.trebucket_box_remote").state == STATE_UNAVAILABLE
     assert hass.states.get("select.trebucket_box_profile").state == STATE_UNAVAILABLE
     assert hass.states.get("binary_sensor.trebucket_box_front_end").state == "off"
+
+
+@pytest.mark.parametrize("answer", [{"text": "<html>proxy</html>"}, {"text": ""}, {"json": []}])
+async def test_answer_of_something_else(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, no_events, answer: dict
+) -> None:
+    """A 200 that is not trebucket's is an error the event loop survives."""
+    serve(aioclient_mock)
+    entry = await setup(hass)
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{BASE}/control/events", **answer)
+    with pytest.raises(TrebucketError):
+        await entry.runtime_data.client.events(None, 1)
 
 
 async def test_auth_failure_starts_reauth(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, no_events) -> None:

@@ -300,6 +300,22 @@ void keepOwnerOnly(const QString &path)
         ::chmod(p.constData(), 0600);
 }
 
+bool syncAndClose(int fd)
+{
+    int e = 0;
+    int r;
+    do {
+        r = ::fsync(fd);
+    } while (r != 0 && errno == EINTR);
+    if (r != 0 && errno != EINVAL && errno != ENOSYS && errno != EOPNOTSUPP)
+        e = errno;
+    // A share may report a full disk only here.
+    if (::close(fd) != 0 && errno != EINTR && !e)
+        e = errno;
+    errno = e;
+    return e == 0;
+}
+
 bool atomicWrite(const QString &path, const QByteArray &data, QString *err, unsigned newFileMode)
 {
     const QFileInfo fi(path);
@@ -338,8 +354,13 @@ bool atomicWrite(const QString &path, const QByteArray &data, QString *err, unsi
         p += n;
         left -= n;
     }
-    ::fsync(fd);
-    ::close(fd);
+    if (!syncAndClose(fd)) {
+        const int e = errno;
+        ::unlink(tmpl.constData());
+        if (err)
+            *err = QStringLiteral("cannot write %1: %2").arg(path, dec(strerror(e)));
+        return false;
+    }
     if (::rename(tmpl.constData(), enc(path).constData()) != 0) {
         const int e = errno;
         ::unlink(tmpl.constData());

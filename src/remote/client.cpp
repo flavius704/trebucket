@@ -122,8 +122,11 @@ RemoteClient::Reply RemoteClient::download(const QString &path, const QUrlQuery 
         const qint64 mtime = r.headers.value("x-trebucket-mtime").toLongLong(&ok);
         if (ok && mtime > 0)
             setMtime(fd, mtime);
-        ::fsync(fd);
-        ::close(fd);
+        if (!syncAndClose(fd)) {
+            const int e = errno;
+            QFile::remove(part);
+            return failed(QStringLiteral("cannot write %1: %2").arg(dest, dec(strerror(e))));
+        }
     }
     if (::rename(enc(part).constData(), enc(dest).constData()) != 0)
         return failed(QStringLiteral("cannot write %1: %2").arg(dest, dec(strerror(errno))));

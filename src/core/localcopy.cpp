@@ -19,6 +19,9 @@
 #include <QSet>
 #include <QSysInfo>
 
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
 #include <functional>
 #include <sys/stat.h>
 
@@ -74,7 +77,9 @@ constexpr const char *kStateFile = "state.json";
 struct Stat {
     qint64 size = -1;
     qint64 mtimeNs = 0;
+    int error = 0;      // why it cannot be looked at (0: it can, or is not there)
     bool exists() const { return size >= 0; }
+    bool gone() const { return !exists() && !error; }
     bool operator==(const Stat &o) const { return size == o.size && mtimeNs == o.mtimeNs; }
 };
 
@@ -83,9 +88,12 @@ Stat statOf(const QString &path)
 {
     Stat s;
     struct stat st;
-    if (::lstat(enc(path).constData(), &st) == 0 && S_ISREG(st.st_mode)) {
+    const int r = ::lstat(enc(path).constData(), &st);
+    if (r == 0 && S_ISREG(st.st_mode)) {
         s.size = st.st_size;
         s.mtimeNs = qint64(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+    } else if (r != 0 && errno != ENOENT && errno != ENOTDIR) {
+        s.error = errno;
     }
     return s;
 }
@@ -165,10 +173,19 @@ QString hostTag()
     return h.isEmpty() ? QStringLiteral("local") : h;
 }
 
-QString readAll(const QString &path)
+// "" for a file that is not there; *ok is false for one that cannot be read.
+QString readAll(const QString &path, bool *ok = nullptr)
 {
     QFile f(path);
-    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (ok && !statOf(path).gone())
+            *ok = false;
+        return QString();
+    }
+    const QByteArray all = f.readAll();
+    if (ok && f.error() != QFileDevice::NoError)
+        *ok = false;
+    return QString::fromUtf8(all);
 }
 
 // ---- merges ----------------------------------------------------------------
@@ -271,6 +288,14 @@ public:
     SyncReport r;
     const QString host = hostTag();
     const QString stamp = timestampForFile();
+    QStringList guard;   // files the share is known by; one is there while it is mounted
+
+    // A share that went away in the middle of a sync looks empty (its mount
+    // point is still a folder): then nothing on it was deleted.
+    bool shareThere() const
+    {
+        return std::any_of(guard.begin(), guard.end(), [](const QString &f) { return statOf(f).exists(); });
+    }
 
     static QString key(const QString &copy) { return relativeTo(copy, localCopyDir()); }
     static QString basePath(const QString &k) { return localCopyDir() + QStringLiteral("/base/") + k; }
@@ -355,7 +380,12 @@ public:
     {
         if (k != Kind::Plain) {
             const QString b = haveBase ? readAll(basePath(key(C))) : QString();
-            const QString s = readAll(S), c = readAll(C);
+            bool ok = true;
+            const QString s = readAll(S, &ok), c = readAll(C, &ok);
+            if (!ok) {
+                r.errors << QStringLiteral("cannot read %1 or %2: not merged").arg(S, C);
+                return;
+            }
             QByteArray merged;
             if (k == Kind::Stats)
                 merged = mergeStats(b, s, c, haveBase);
@@ -386,6 +416,17 @@ public:
                   const QString &game)
     {
         const Stat s = statOf(S), c = statOf(C);
+        if (s.error || c.error) {
+            r.errors << QStringLiteral("cannot read %1: %2").arg(s.error ? S : C, dec(strerror(s.error ? s.error : c.error)));
+            return;
+        }
+        if (s.gone() && !shareThere()) {
+            const QString e = QStringLiteral("%1 can no longer be reached; the rest is synced once it is back")
+                                  .arg(QFileInfo(guard.value(0)).absolutePath());
+            if (!r.errors.contains(e))
+                r.errors << e;
+            return;
+        }
         const auto it = st.files.constFind(key(C));
         if (it == st.files.cend()) {
             if (!s.exists() && !c.exists())
@@ -523,6 +564,9 @@ public:
         r.configOnline = dirReachable(target, configMarkers());
         if (!r.configOnline)
             return;
+        guard.clear();
+        for (const QString &m : configMarkers())
+            guard << target + QLatin1Char('/') + m;
         const QString local = localCopyDir() + QStringLiteral("/config");
         QString e;
         if (!mkpath(local, &e)) {
@@ -555,6 +599,7 @@ public:
     // A game whose folder can be reached (loaded online).
     void syncGame(const Game &g, bool full, bool holdsGameLock)
     {
+        guard = {g.filePath()};
         const QString root = localCopyGameDir(g.folder);
         QString e;
         if (!mkpath(root, &e) || !atomicWrite(root + QStringLiteral("/folder.txt"), g.folder.toUtf8() + '\n', &e)) {

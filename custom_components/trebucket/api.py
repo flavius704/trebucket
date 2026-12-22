@@ -76,6 +76,10 @@ class TrebucketClient:
                     if resp.status == 401:
                         raise TrebucketAuthError(message, code, resp.status)
                     raise TrebucketError(message, code, resp.status)
+                # A proxy's page, or nothing: every answer is an object, and
+                # callers read it as one.
+                if not isinstance(body, dict):
+                    raise TrebucketError("the answer is not trebucket's", "bad_answer", resp.status)
                 return body
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise TrebucketConnectionError(f"cannot reach trebucket: {err}", "connection") from err

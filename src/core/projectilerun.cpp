@@ -1305,6 +1305,7 @@ private:
         DIR *d = opendir(enc(src).constData());
         if (!d)
             fatal(pos, QStringLiteral("cannot read %1: %2").arg(src, dec(strerror(errno))));
+        errno = 0;
         while (const dirent *e = readdir(d)) {
             if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
                 continue;
@@ -1314,8 +1315,12 @@ private:
                 fatal(pos, QStringLiteral("dask(): a name in %1 is not UTF-8: %2").arg(src, cleanText(raw)));
             }
             names << dec(e->d_name);
+            errno = 0;
         }
+        const int readError = errno;
         closedir(d);
+        if (readError)
+            fatal(pos, QStringLiteral("cannot read %1: %2").arg(src, dec(strerror(readError))));
         names.sort();
         for (const QString &n : std::as_const(names)) {
             const QString from = src + QLatin1Char('/') + n, to = dst + QLatin1Char('/') + n;
@@ -2444,12 +2449,17 @@ private:
         DIR *d = opendir(enc(abs(from)).constData());
         if (!d)
             fatal(pos, QStringLiteral("cannot read %1: %2").arg(from, dec(strerror(errno))));
+        errno = 0;
         while (const dirent *e = readdir(d)) {
             const QString n = dec(e->d_name);
             if (n != QLatin1String(".") && n != QLatin1String(".."))
                 names << n;
+            errno = 0;
         }
+        const int readError = errno;
         closedir(d);
+        if (readError)
+            fatal(pos, QStringLiteral("cannot read %1: %2").arg(from, dec(strerror(readError))));
         names.sort();
         for (const QString &name : std::as_const(names)) {
             const QString src = join(from, name);
